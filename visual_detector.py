@@ -41,7 +41,7 @@ def _proposals(frame):
     unique=[]
     for r in out:
         x,y,rw,rh=r;area=rw*rh/float(w*h);ratio=rw/max(1,rh)
-        if area<.10 or area>.995 or not .48<=ratio<=2.55:continue
+        if area<.10 or area>1.001 or not .48<=ratio<=2.55:continue
         if not any(_iou(r,q)>.92 for q in unique):unique.append(r)
     return unique[:70]
 
