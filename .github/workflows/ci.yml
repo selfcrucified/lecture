@@ -18,14 +18,36 @@ jobs:
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
+        if: runner.os != 'Windows'
+      - name: Download sources to Windows-safe path
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'lecture-source.zip'
+          $unpack = Join-Path $env:RUNNER_TEMP 'lecture-unpack'
+          $target = Join-Path $env:RUNNER_TEMP 'lecture-ci'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'LECTURE-CI' }
+          Invoke-WebRequest -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/zipball/$env:GITHUB_SHA" -Headers $headers -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath $unpack
+          $source = @(Get-ChildItem -LiteralPath $unpack -Directory)
+          if ($source.Count -ne 1) { throw 'Unexpected source archive layout' }
+          Move-Item -LiteralPath $source[0].FullName -Destination $target
+          if (-not (Test-Path (Join-Path $target 'core.py'))) { throw 'Missing application source' }
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-          cache: pip
       - run: python -m pip install -r requirements.txt
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/lecture-ci', runner.temp) || github.workspace }}
       - run: python -m compileall -q app.py core.py selftest.py ci_whisper.py
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/lecture-ci', runner.temp) || github.workspace }}
       - run: python selftest.py
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/lecture-ci', runner.temp) || github.workspace }}
       - if: runner.os == 'Windows'
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/lecture-ci', runner.temp) || github.workspace }}
         run: python -c "import tkinter as tk; import app; root=tk.Tk(); app.App(root); root.update(); root.destroy()"
   real-whisper:
     runs-on: windows-latest
@@ -33,14 +55,32 @@ jobs:
     env:
       PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@v4
+      - name: Download sources to Windows-safe path
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'lecture-source.zip'
+          $unpack = Join-Path $env:RUNNER_TEMP 'lecture-unpack'
+          $target = Join-Path $env:RUNNER_TEMP 'lecture-ci'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'LECTURE-CI' }
+          Invoke-WebRequest -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/zipball/$env:GITHUB_SHA" -Headers $headers -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath $unpack
+          $source = @(Get-ChildItem -LiteralPath $unpack -Directory)
+          if ($source.Count -ne 1) { throw 'Unexpected source archive layout' }
+          Move-Item -LiteralPath $source[0].FullName -Destination $target
+          if (-not (Test-Path (Join-Path $target 'core.py'))) { throw 'Missing application source' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
       - run: python -m pip install -r requirements.txt
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/lecture-ci', runner.temp) || github.workspace }}
       - name: Generate speech fixture
         shell: powershell
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/lecture-ci', runner.temp) || github.workspace }}
         run: |
           Add-Type -AssemblyName System.Speech
           $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
@@ -49,10 +89,11 @@ jobs:
             $s.Speak('This is a university lecture about fish and biology. Fish live in water and breathe through their gills. This is a test of speech recognition.')
           } finally { $s.Dispose() }
       - name: Real end-to-end speech recognition
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/lecture-ci', runner.temp) || github.workspace }}
         run: python ci_whisper.py ci-speech.wav
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: whisper-test-output
-          path: ci-output/
+          path: ${{ runner.temp }}/lecture-ci/ci-output/
           if-no-files-found: ignore
