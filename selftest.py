@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from PIL import Image,ImageDraw,ImageFont
 import visual_detector
+import slide_detection
 import core
 import glossary
 import batch
@@ -34,6 +35,35 @@ class Tests(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
         return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False,auto_detect=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    def test_temporal_ocr_detector_tracks_moving_layout(self):
+        np=__import__('numpy')
+        for side in ('left','right'):
+            frames=[]
+            for i in range(5):
+                image=Image.new('RGB',(640,360),(35,42,52));draw=ImageDraw.Draw(image)
+                x=0 if side=='left' else 320
+                draw.rectangle((x,0,x+319,359),fill=(242,242,236))
+                draw.text((x+18,22),'LECTURE: FISH BIOLOGY',fill=(15,25,35))
+                for j,y in enumerate((82,132,182,232,282)):
+                    draw.text((x+22,y),f'{j+1}. Salmo salar and aquaculture',fill=(15,25,35))
+                # Simulate a moving webcam speaker on the opposite side.
+                cx=(430+i*9) if side=='left' else (210-i*9)
+                draw.ellipse((cx-35,105,cx+35,175),fill=(190,145,115))
+                frames.append(np.array(image))
+            def ocr(crops):
+                return [('Salmo salar and aquaculture\nFish biology and scientific terminology\nGrowth and reproduction' if crop.shape[1]/crop.shape[0]<1.4 else '') for crop in crops]
+            found=slide_detection.choose_region(frames,ocr)
+            self.assertIsNotNone(found,side)
+            x1,y1,x2,y2=found['crop']
+            if side=='left':self.assertLess(x1,.2);self.assertLess(x2,.75)
+            else:self.assertGreater(x1,.25);self.assertGreater(x2,.8)
+            self.assertGreaterEqual(found['score'],slide_detection.MIN_SCORE)
+        blank=[]
+        for i in range(5):
+            image=Image.new('RGB',(640,360),(70,85,95));draw=ImageDraw.Draw(image)
+            draw.ellipse((210+i*12,35,390+i*12,215),fill=(190,145,115))
+            blank.append(np.array(image))
+        self.assertIsNone(slide_detection.choose_region(blank,lambda crops:['']*len(crops)))
     def test_visual_detector_layouts_and_no_slides(self):
         def make_panel(x,y,w,h,bg=(245,245,240)):
             frame=Image.new('RGB',(640,360),(45,48,55));draw=ImageDraw.Draw(frame)
