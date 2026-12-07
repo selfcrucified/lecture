@@ -199,7 +199,7 @@ class App:
         top=tk.Toplevel(self.root); top.title('Область презентации'); top.configure(bg=BG); top.transient(self.root); top.grab_set(); top.geometry('850x660'); top.minsize(540,420)
         bar=ttk.Frame(top,padding=8); bar.pack(fill='x'); ttk.Label(bar,text='Кадр на секунде:').pack(side='left'); sec=tk.StringVar(value='0'); ttk.Entry(bar,textvariable=sec,width=9).pack(side='left',padx=6)
         cv=tk.Canvas(top,bg='#101010',highlightthickness=0); cv.pack(fill='both',expand=True,padx=8,pady=4)
-        foot=ttk.Frame(top,padding=8); foot.pack(fill='x'); ttk.Label(foot,text='Мышью обведи сам слайд, исключая лишние окна.').pack(side='left')
+        foot=ttk.Frame(top,padding=8); foot.pack(fill='x'); ttk.Label(foot,text='По умолчанию поиск по всему кадру. Для сложных записей можно обвести слайд вручную.').pack(side='left')
         current={'image':None,'photo':None,'bounds':None,'start':None,'rect':None,'crop':self.crop}
         def draw(_=None):
             im=current['image'];
@@ -223,7 +223,7 @@ class App:
             a,b,c,d=current['crop'];
             if c-a<.05 or d-b<.05: messagebox.showerror('Область','Выдели область побольше.',parent=top);return
             self.crop=current['crop']; self.croptext.set('Авто: поиск презентации по кадру' if self.crop==(0.,0.,1.,1.) else f'Область: {(c-a)*100:.0f}% × {(d-b)*100:.0f}% кадра'); top.destroy()
-        ttk.Button(bar,text='Показать кадр',command=load).pack(side='left'); ttk.Button(foot,text='Применить',style='Accent.TButton',command=save).pack(side='right'); ttk.Button(foot,text='Весь кадр',command=reset).pack(side='right',padx=6)
+        ttk.Button(bar,text='Показать кадр',command=load).pack(side='left'); ttk.Button(foot,text='Применить',style='Accent.TButton',command=save).pack(side='right'); ttk.Button(foot,text='Автоматически',command=reset).pack(side='right',padx=6)
         cv.bind('<Configure>',draw); cv.bind('<ButtonPress-1>',down); cv.bind('<B1-Motion>',move); cv.bind('<ButtonRelease-1>',up); top.after(100,load)
     def glossary_dialog(self):
         if self.worker and self.worker.is_alive():return
