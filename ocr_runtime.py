@@ -60,6 +60,17 @@ def setup():
     check()
     print('LECTURE OCR: ready')
 
+def recognize_many(paths):
+    from PIL import Image
+    results=[]
+    with api() as engine:
+        for path in paths:
+            with Image.open(Path(path).resolve(strict=True)) as im:
+                engine.SetImage(im.convert('RGB'))
+                results.append(engine.GetUTF8Text())
+                engine.Clear()
+    return results
+
 def recognize(path):
     from PIL import Image
     path=Path(path).resolve(strict=True)
@@ -73,6 +84,9 @@ if __name__=='__main__':
         if sys.argv[1:] == ['--setup']:setup()
         elif sys.argv[1:] == ['--check']:check();print('rus eng')
         elif len(sys.argv)==3 and sys.argv[1]=='--ocr':recognize(sys.argv[2])
+        elif len(sys.argv)>=3 and sys.argv[1]=='--ocr-batch':
+            import json
+            print(json.dumps(recognize_many(sys.argv[2:]),ensure_ascii=False))
         else:raise ValueError('Unknown OCR command')
     except Exception as exc:
         print('LECTURE OCR: '+str(exc),file=sys.stderr)
