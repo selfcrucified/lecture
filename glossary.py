@@ -7,6 +7,7 @@ from pathlib import Path
 
 PATH=Path(__file__).with_name('glossary.json')
 OFF='Без словаря'
+AUTO='Автоматически (по слайдам)'
 DEFAULT='Ихтиология — анатомия и физиология'
 MAX_CUSTOM_CHARS=3000
 MAX_CANDIDATES_CHARS=2500
@@ -34,6 +35,7 @@ def custom_terms(text):
 
 def select_terms(profile,custom='',title=''):
     personal=custom_terms(custom)
+    if profile==AUTO:return tuple(personal)
     data=load_glossary() if profile!=OFF else {}
     if profile!=OFF and profile not in data:raise ValueError('Неизвестная тема словаря.')
     pool=data.get(profile,[])
@@ -66,3 +68,44 @@ def whisper_hints(model,terms,context=''):
         while pieces and size(' '+' '.join(pieces))>32:pieces.pop()
         if pieces:hints['initial_prompt']=' '.join(pieces)
     return hints
+
+def normalize(text):
+    return text.casefold().replace('ё','е')
+
+def automatic_terms(catalogue,personal,title,texts):
+    # Exact matches dominate; conservative five-letter stems handle Russian
+    # inflections. No unknown OCR strings are fed to the speech model.
+    slide=normalize(' '.join(texts))[:100000]
+    title=normalize(title)[:500]
+    def words(s):return set(re.findall(r'[^\W_]+',s))
+    sw,tw=words(slide),words(title)
+    stems={w[:5] for w in sw if len(w)>=6}
+    title_stems={w[:5] for w in tw if len(w)>=6}
+    scores=[]
+    for term in unique_terms(x for group in catalogue.values() for x in group):
+        key=normalize(term); parts=words(key)
+        if not parts:continue
+        exact_slide=bool(re.search(r'(?<!\w)'+re.escape(key)+r'(?!\w)',slide))
+        exact_title=bool(re.search(r'(?<!\w)'+re.escape(key)+r'(?!\w)',title))
+        score=12*exact_slide+6*exact_title
+        if len(parts)>1 and parts<=sw:score+=5
+        if len(parts)>1 and parts<=tw:score+=3
+        score+=sum(2 for w in parts if len(w)>=6 and w[:5] in stems)
+        score+=sum(1 for w in parts if len(w)>=6 and w[:5] in title_stems)
+        if score:scores.append((score,term))
+    scores.sort(key=lambda x:-x[0])
+    result=[];used=0
+    for term in unique_terms(list(personal)+[t for _,t in scores]):
+        if used+len(term)+2>MAX_CANDIDATES_CHARS:continue
+        result.append(term);used+=len(term)+2
+    return result
+
+def terms_for_window(catalogue,personal,title,slides,start,end):
+    # The last preceding slide remains active until a new slide is shown.
+    previous=None;active=[]
+    for time,text in slides:
+        if time<=start:previous=text
+        elif time<end:active.append(text)
+        else:break
+    if previous:active.insert(0,previous)
+    return automatic_terms(catalogue,personal,title,active)
