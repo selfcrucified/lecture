@@ -7,6 +7,7 @@ import cv2
 import imageio_ffmpeg
 import numpy as np
 from PIL import Image
+from glossary import whisper_hints
 
 VERSION='1.1'
 cv2.setNumThreads(2)
@@ -124,6 +125,7 @@ def preview(path,seconds=0):
 class Options:
     interval:float=1.; sensitivity:float=.025; stable:float=2.; crop:tuple=(0.,0.,1.,1.)
     slides:bool=True; audio:bool=True; transcript:bool=True; model:str='small'; language:str|None='ru'; device:str='cpu'; max_width:int=1920
+    terms:tuple=(); context:str=''
 
 def crop_frame(frame,crop):
     h,w=frame.shape[:2]; x1,y1,x2,y2=crop
@@ -259,9 +261,9 @@ def whisper_samples(wav):
     samples *= np.float32(1.0/32768)
     return samples
 
-def recognize_segments(model,samples,language,stop,log):
+def recognize_segments(model,samples,language,stop,log,hints=None):
     options=dict(language=language,beam_size=5,condition_on_previous_text=False,word_timestamps=True)
-    segments,_=model.transcribe(samples,vad_filter=True,**options)
+    segments,_=model.transcribe(samples,vad_filter=True,**options,**(hints or {}))
     found=False
     for seg in segments:
         check(stop)
@@ -323,13 +325,17 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
                     count+=1;last=end;sf.write(f'{count}\n{stamp(start,True)} --> {stamp(end,True)}\n{text}\n\n');tf.write(f'[{stamp(start)}] {text}\n')
             sf.flush();tf.flush();os.fsync(sf.fileno());os.fsync(tf.fileno())
         a.replace(srt);b.replace(txt);return count
-    model=None;device=opt.device
+    model=None;device=opt.device;hints={}
     def load():
         from faster_whisper import WhisperModel
         check(stop);progress(None,'Загрузка модели Whisper (первый запуск требует интернет)');log(f'Whisper: {opt.model} / {device}')
-        return WhisperModel(opt.model,device=device,compute_type='float16' if device=='cuda' else 'int8',cpu_threads=max(1,min(8,(os.cpu_count() or 4)-1)))
+        nonlocal hints
+        loaded=WhisperModel(opt.model,device=device,compute_type='float16' if device=='cuda' else 'int8',cpu_threads=max(1,min(8,(os.cpu_count() or 4)-1)))
+        hints=whisper_hints(loaded,opt.terms,opt.context)
+        if hints:log('Тематические подсказки Whisper: '+hints.get('hotwords','')+' '+hints.get('initial_prompt',''))
+        return loaded
     def recognize(wav,i,start,end):
-        segments=recognize_segments(model,whisper_samples(wav),opt.language,stop,log)
+        segments=recognize_segments(model,whisper_samples(wav),opt.language,stop,log,hints)
         result=[];lo=i*CHUNK;hi=min(total,(i+1)*CHUNK)
         for seg in segments:
             check(stop);b=start+float(seg.end)
@@ -434,7 +440,7 @@ def quick_test(video,root,opt,stop,progress,log):
 
 def transcribe_isolated(audio,out,opt,duration,stop,progress,log):
     # A native Whisper crash cannot kill Tk or the parent processing job.
-    cmd=[sys.executable,'-X','utf8','-u',str(Path(__file__).resolve()),'--whisper-worker',str(audio),str(out),json.dumps(asdict(opt),ensure_ascii=True),str(duration)]
+    cmd=[sys.executable,'-X','utf8','-u',str(Path(__file__).resolve()),'--whisper-worker',str(audio),str(out),json.dumps(asdict(opt),ensure_ascii=False),str(duration)]
     count=None
     with watched(cmd,stop,timeout=900,tree=True) as (p,tick,verify,err):
         for raw in p.stdout:
