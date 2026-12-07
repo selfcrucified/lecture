@@ -54,7 +54,7 @@ def choose_region(frames,ocr_text):
                     w=x2-x1
                     area=w*h/(GRID_COLS*GRID_ROWS)
                     ratio=(w*tile_w)/(h*tile_h)
-                    if area<MIN_AREA or not 1.0<=ratio<=2.5:continue
+                    if area<MIN_AREA or not .65<=ratio<=2.5:continue
                     mv=_rect_mean(mi,x1,y1,x2,y2)
                     ed=_rect_mean(ei,x1,y1,x2,y2)
                     stability=1-min(mv/.20,1)
@@ -76,18 +76,21 @@ def choose_region(frames,ocr_text):
         selected.append((0.,0,0,GRID_COLS,GRID_ROWS,0.,0.))
     frame=frames[len(frames)//2]
     height,width=frame.shape[:2]
-    best=None
+    best=None;pending=[]
     for c in selected:
         _,x1,y1,x2,y2,mv,ed=c
         x0=round(x1/GRID_COLS*width);x3=round(x2/GRID_COLS*width)
         y0=round(y1/GRID_ROWS*height);y3=round(y2/GRID_ROWS*height)
         crop=frame[y0:y3,x0:x3]
         if crop.size==0:continue
-        try:text=ocr_text(crop)
-        except Exception:continue
-        words=re.findall(r'[^\\W_]{2,}',text,flags=re.UNICODE)
+        pending.append((c,crop,x0,y0,x3,y3))
+    try:texts=ocr_text([item[1] for item in pending]) if pending else []
+    except Exception:texts=[]
+    for (c,crop,x0,y0,x3,y3),text in zip(pending,texts):
+        _,x1,y1,x2,y2,mv,ed=c
+        words=re.findall(r'[^\W_]{2,}',text,flags=re.UNICODE)
         chars=sum(ch.isalnum() for ch in text)
-        lines=[line for line in text.splitlines() if len(re.findall(r'[^\\W_]{2,}',line))>=2]
+        lines=[line for line in text.splitlines() if len(re.findall(r'[^\W_]{2,}',line))>=2]
         if chars<MIN_CHARS or len(words)<MIN_WORDS or len(lines)<MIN_LINES:continue
         text_score=.65*min(chars/100,1)+.35*min(len(words)/14,1)
         stability=1-min(mv/.20,1)
