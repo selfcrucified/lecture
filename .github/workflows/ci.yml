@@ -25,7 +25,7 @@ jobs:
       - run: python -m compileall -q app.py core.py glossary.py ocr_runtime.py selftest.py ci_whisper.py ci_ocr.py
       - run: python selftest.py
       - if: runner.os == 'Windows'
-        run: python -c "import tkinter as tk; import app; root=tk.Tk(); app.App(root); root.update(); root.destroy()"
+        run: python ci_ui.py
   real-whisper:
     runs-on: windows-latest
     timeout-minutes: 30
