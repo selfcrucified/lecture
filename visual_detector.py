@@ -73,10 +73,11 @@ def _score(region):
     edge=cv2.Canny(gray,55,145)
     edge_density=float(np.count_nonzero(edge))/edge.size
     n=len(components);rows=len(centers)
+    x_coverage=(max((c[0] for c in components))-min((c[0] for c in components)))/max(1,rw) if len(components)>1 else 0.
     text_score=.45*min(1,n/24)+.35*min(1,rows/5)+.20*min(1,line_count/5)
     texture_score=min(1.,edge_density/.09)
     confidence=.82*text_score+.18*texture_score
-    return confidence,{'components':n,'rows':rows,'lines':line_count,'edge_density':edge_density}
+    return confidence,{'components':n,'rows':rows,'lines':line_count,'edge_density':edge_density,'x_coverage':x_coverage}
 
 def detect_presentation(frame):
     """Return (cropped RGB image, normalized ROI, confidence, source) or None."""
@@ -91,20 +92,30 @@ def detect_presentation(frame):
         n=features.get('components',0);rows=features.get('rows',0);lines=features.get('lines',0)
         if not ((n>=7 and rows>=2) or (n>=4 and rows>=2 and lines>=2)):continue
         # Prefer the largest region when evidence is comparable.
-        score=confidence+.055*np.sqrt(area)
+        x_centers=[c[0] for c in []]
+        # Penalize large frames that contain the slide plus unrelated webcam/UI.
+        x_spread=features.get('x_coverage',0.)
+        score=confidence+.08*x_spread-.04*np.sqrt(area)
         if best is None or score>best[0]:
             norm=(x/w,y/h,(x+rw)/w,(y+rh)/h)
             best=(score,roi.copy(),norm,confidence,features)
     if best is None:return None
     return best[1],best[2],float(best[3]),best[4]
 
-def extract_region(frame,manual_crop):
+def extract_region(frame,manual_crop,preferred_roi=None):
     """Manual crop is authoritative; otherwise discover a presentation region."""
     x1,y1,x2,y2=manual_crop
     if manual_crop!=(0.,0.,1.,1.):
         h,w=frame.shape[:2]
         x1i,y1i,x2i,y2i=int(x1*w),int(y1*h),int(x2*w),int(y2*h)
         return frame[y1i:y2i,x1i:x2i].copy(),manual_crop,1.0,'manual'
+    if preferred_roi is not None:
+        h,w=frame.shape[:2];x1,y1,x2,y2=preferred_roi
+        crop=frame[int(y1*h):int(y2*h),int(x1*w):int(x2*w)]
+        confidence,features=_score(crop) if crop.size else (0.,{})
+        n=features.get('components',0);rows=features.get('rows',0);lines=features.get('lines',0)
+        if (n>=7 and rows>=2) or (n>=4 and rows>=2 and lines>=2):
+            return crop.copy(),preferred_roi,float(confidence),'automatic'
     result=detect_presentation(frame)
     if result is None:return None
     image,roi,confidence,_=result
