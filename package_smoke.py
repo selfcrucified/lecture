@@ -27,7 +27,7 @@ def main():
         if p.poll() is None:p.terminate();p.wait(timeout=15)
     font=ImageFont.truetype(str(Path(os.environ['WINDIR'])/'Fonts'/'arial.ttf'),54)
     slide=root/'слайд.jpg';image=Image.new('RGB',(1400,788),'white')
-    ImageDraw.Draw(image).multiline_text((50,60),'Salmo salar\nНитрификация',font=font,fill='black',spacing=25)
+    ImageDraw.Draw(image).multiline_text((50,60),'Salmo salar and aquaculture\nНитрификация и химия воды\nOncorhynchus mykiss fish biology',font=font,fill='black',spacing=25)
     image.save(slide,quality=95)
     subprocess.run([str(worker),'ocr','--check'],cwd=root,env=env,check=True,timeout=40)
     recognized=subprocess.check_output([str(worker),'ocr','--ocr',str(slide)],cwd=root,env=env,timeout=40).decode('utf-8')
