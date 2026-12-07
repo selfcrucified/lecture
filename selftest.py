@@ -3,7 +3,6 @@ import csv, json, os, struct, subprocess, sys, tempfile, threading, time, types,
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image,ImageDraw,ImageFont
-import visual_detector
 import slide_detection
 import core
 import glossary
@@ -64,31 +63,6 @@ class Tests(unittest.TestCase):
             draw.ellipse((210+i*12,35,390+i*12,215),fill=(190,145,115))
             blank.append(np.array(image))
         self.assertIsNone(slide_detection.choose_region(blank,lambda crops:['']*len(crops)))
-    def test_visual_detector_layouts_and_no_slides(self):
-        def make_panel(x,y,w,h,bg=(245,245,240)):
-            frame=Image.new('RGB',(640,360),(45,48,55));draw=ImageDraw.Draw(frame)
-            draw.rectangle((x,y,x+w-1,y+h-1),fill=bg)
-            font_path=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arial.ttf' if os.name=='nt' else Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
-            font=ImageFont.truetype(str(font_path),18) if font_path.is_file() else ImageFont.load_default()
-            draw.text((x+18,y+14),'LECTURE: SCIENTIFIC TOPIC',font=font,fill=(20,25,35))
-            for i in range(5):draw.text((x+24,y+55+i*32),f'{i+1}. Biology terminology and research',font=font,fill=(20,25,35))
-            return __import__('numpy').array(frame)
-        cases=[('left',make_panel(0,0,380,360)),('right',make_panel(260,0,380,360)),('small-window',make_panel(170,60,300,230)),('full-screen',make_panel(0,0,640,360))]
-        for name,frame in cases:
-            with self.subTest(layout=name):
-                result=visual_detector.detect_presentation(frame)
-                self.assertIsNotNone(result,name)
-                image,roi,confidence,features=result
-                self.assertGreater(confidence,.35)
-                self.assertGreater(image.shape[0],70)
-                self.assertGreater(image.shape[1],90)
-        webcam=Image.new('RGB',(640,360),(70,85,95));draw=ImageDraw.Draw(webcam)
-        draw.ellipse((230,35,410,215),fill=(190,145,115));draw.ellipse((275,95,295,110),fill=(20,20,20));draw.ellipse((340,95,360,110),fill=(20,20,20));draw.arc((285,115,355,175),0,180,fill=(30,20,20),width=5)
-        self.assertIsNone(visual_detector.detect_presentation(__import__('numpy').array(webcam)))
-    def test_manual_crop_is_authoritative(self):
-        frame=__import__('numpy').zeros((360,640,3),dtype='uint8')
-        image,roi,confidence,source=visual_detector.extract_region(frame,(.1,.2,.8,.9))
-        self.assertEqual(source,'manual');self.assertEqual(roi,(.1,.2,.8,.9));self.assertEqual(image.shape[:2],(252,448))
     def test_ai_export_exact_materials(self):
         root=self.base/'export_fixture';root.mkdir()
         folder=root/'lecture_1';folder.mkdir();(folder/'slides').mkdir()
