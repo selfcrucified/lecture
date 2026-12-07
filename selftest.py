@@ -34,6 +34,33 @@ class Tests(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
         return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False,auto_detect=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    def test_motion_aware_extractor_and_manual_mode(self):
+        np=__import__('numpy')
+        for side in ('left','right'):
+            def frame_at(position):
+                image=Image.new('RGB',(640,360),(35,42,52));draw=ImageDraw.Draw(image)
+                x=0 if side=='left' else 320
+                draw.rectangle((x,0,x+319,359),fill=(242,242,236))
+                draw.text((x+18,22),'LECTURE: FISH BIOLOGY',fill=(15,25,35))
+                for j,y in enumerate((82,132,182,232,282)):
+                    draw.text((x+22,y),f'{j+1}. Salmo salar and aquaculture',fill=(15,25,35))
+                cx=position if side=='left' else position-220
+                draw.ellipse((cx-35,105,cx+35,175),fill=(190,145,115))
+                return np.array(image)
+            previous=frame_at(430 if side=='left' else 430)
+            current=frame_at(465 if side=='left' else 395)
+            result=slide_detection.extract_region(current,(0.,0.,1.,1.),None,previous)
+            self.assertIsNotNone(result,side)
+            image,roi,confidence,source=result
+            self.assertEqual(source,'automatic')
+            if side=='left':self.assertLess(roi[2],.75)
+            else:self.assertGreater(roi[0],.25)
+        blank=Image.new('RGB',(640,360),(70,85,95));draw=ImageDraw.Draw(blank)
+        draw.ellipse((230,35,410,215),fill=(190,145,115))
+        prev=np.array(blank);draw.ellipse((250,35,430,215),fill=(190,145,115))
+        self.assertIsNone(slide_detection.extract_region(np.array(blank),(0.,0.,1.,1.),None,prev))
+        manual=slide_detection.extract_region(np.zeros((360,640,3),dtype='uint8'),(.1,.2,.8,.9))
+        self.assertEqual(manual[3],'manual');self.assertEqual(manual[1],(.1,.2,.8,.9))
     def test_temporal_ocr_detector_tracks_moving_layout(self):
         np=__import__('numpy')
         for side in ('left','right'):
