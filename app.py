@@ -93,7 +93,7 @@ class App:
         terms=self.glossary_data.get(profile,[])
         if profile==AUTO:
             terms=list(dict.fromkeys(x for group in self.glossary_data.values() for x in group))
-            note=f'Автоподбор из {len(terms)} записей по тексту слайдов. Нужен Tesseract с rus и eng; без него используется название файла.'
+            note=f'Автоподбор из {len(terms)} записей по тексту слайдов. OCR устанавливается через START.bat; без него используется название файла.'
         else:note=f'Встроенных терминов: {len(terms)}. В Whisper передаётся ограниченная подборка.'
         ttk.Label(panel,text=note,wraplength=620).pack(anchor='w',pady=(4,6))
         preview=tk.Text(panel,height=8,bg=PANEL,fg=FG,wrap='word',relief='flat')
