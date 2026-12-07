@@ -60,7 +60,7 @@ def choose_region(frames,ocr_text):
                     stability=1-min(mv/.20,1)
                     edge=min(ed/.13,1)
                     size=min(area/.85,1)
-                    visual=.50*stability+.20*edge+.30*size
+                    visual=.48*stability+.18*edge+.18*size+.16*(1-min(mv/.05,1))
                     if visual>=.32:candidates.append((visual,x1,y1,x2,y2,mv,ed))
     candidates.sort(reverse=True)
     selected=[]
@@ -84,8 +84,7 @@ def choose_region(frames,ocr_text):
         crop=frame[y0:y3,x0:x3]
         if crop.size==0:continue
         pending.append((c,crop,x0,y0,x3,y3))
-    try:texts=ocr_text([item[1] for item in pending]) if pending else []
-    except Exception:texts=[]
+    texts=ocr_text([item[1] for item in pending]) if pending else []
     for (c,crop,x0,y0,x3,y3),text in zip(pending,texts):
         _,x1,y1,x2,y2,mv,ed=c
         words=re.findall(r'[^\W_]{2,}',text,flags=re.UNICODE)
@@ -97,11 +96,12 @@ def choose_region(frames,ocr_text):
         edge=min(ed/.13,1)
         area=((x2-x1)*(y2-y1))/(GRID_COLS*GRID_ROWS)
         size=min(area/.85,1)
-        score=.30*stability+.15*edge+.20*text_score+.35*size
+        text_density=min(chars/max(1,area*160),1.)
+        score=.35*stability+.12*edge+.18*text_score+.20*text_density+.15*size
         if best is None or score>best['score']:
             best={'crop':(x1/GRID_COLS,y1/GRID_ROWS,x2/GRID_COLS,y2/GRID_ROWS),
                   'score':float(score),'motion':float(mv),'edge':float(ed),
-                  'characters':chars,'words':len(words),'lines':len(lines)}
+                  'characters':chars,'words':len(words),'lines':len(lines),'text_density':float(text_density)}
     if best is None or best['score']<MIN_SCORE:return None
     return best
 
