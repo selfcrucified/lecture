@@ -33,7 +33,7 @@ class Tests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
-        return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+        return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False,auto_detect=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
     def test_visual_detector_layouts_and_no_slides(self):
         def make_panel(x,y,w,h,bg=(245,245,240)):
             frame=Image.new('RGB',(640,360),(45,48,55));draw=ImageDraw.Draw(frame)
@@ -99,7 +99,7 @@ class Tests(unittest.TestCase):
         root=self.base/'batch_failure'
         bad=self.base/'batch_bad.mp4';bad.write_bytes(b'not a movie')
         missing=self.base/'batch_missing.mp4'
-        opt=core.Options(transcript=False)
+        opt=core.Options(transcript=False,auto_detect=False)
         jobs=[(self.video,opt),(bad,opt),(missing,opt),(self.video,opt)]
         out,status,errors=batch.run_batch(jobs,root,threading.Event(),lambda *_:None,lambda _:None)
         report=core.read_json(next(root.glob('queue_*.json')))
