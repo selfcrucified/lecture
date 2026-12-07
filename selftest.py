@@ -71,6 +71,12 @@ class Tests(unittest.TestCase):
         self.assertIsNone(slide_detection.extract_region(np.array(blank),(0.,0.,1.,1.),None,prev))
         manual=slide_detection.extract_region(np.zeros((360,640,3),dtype='uint8'),(.1,.2,.8,.9))
         self.assertEqual(manual[3],'manual');self.assertEqual(manual[1],(.1,.2,.8,.9))
+    def test_region_resume_smoothing_restores_metrics(self):
+        previous=core.restore_region_record({'crop':[0.,0.,.5,1.],'score':.70,'motion':.01,'text_chars':68,'text_words':10})
+        current={'crop':(.01,0.,.51,1.),'score':.65,'motion':.02,'characters':50,'words':8}
+        result=slide_detection.smooth_region(previous,current)
+        self.assertIs(result,previous)
+        self.assertEqual(result['characters'],68);self.assertEqual(result['words'],10);self.assertEqual(result['motion'],.01)
     def test_temporal_ocr_detector_tracks_moving_layout(self):
         np=__import__('numpy')
         for side in ('left','right'):
