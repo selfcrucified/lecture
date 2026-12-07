@@ -26,7 +26,7 @@ def read_audio(path):
         assert (f.getnchannels(), f.getsampwidth(), f.getframerate()) == (1,2,16000)
         return f.readframes(f.getnframes())
 
-def speech_case(root, fixture, language, long):
+def speech_case(root, fixture, language, long, model=None):
     # Generate a seekable PCM timeline with known speech placements. Long
     # test spans two genuine production chunk boundaries, not mocked chunks.
     clean=root/'voice.wav'
@@ -60,7 +60,7 @@ def speech_case(root, fixture, language, long):
     ff(['-f','lavfi','-i',f'color=white:s=320x180:r=1:d={duration}',
         '-i',str(wav),'-shortest','-c:v','libx264','-preset','ultrafast',
         '-threads','2','-c:a','aac','-b:a','48k',str(video)])
-    opt=core.Options(slides=False, model='tiny' if long else 'base',
+    opt=core.Options(slides=False, model=model or ('tiny' if long else 'base'),
                      language=language,device='cpu')
     data={'case':'long-whisper' if long else 'russian-whisper',
           'duration_seconds':duration,'language':language,'model':opt.model,
@@ -159,16 +159,71 @@ def video_case(root):
     finally:
         report(root,data)
 
+def degraded_case(root, fixture):
+    # Synthetic network dropouts, noise, gain changes and frozen slides.
+    clean=root/'clean.wav'
+    ff(['-i',str(fixture),'-ac','1','-ar','16000','-c:a','pcm_s16le',str(clean)])
+    voice=np.frombuffer(read_audio(clean),dtype='<i2').astype(np.float32)/32768
+    duration=100
+    rng=np.random.default_rng(42)
+    signal=np.zeros(duration*16000,dtype=np.float32)
+    starts=[3,25,48,74]
+    for i,t in enumerate(starts):
+        clip=voice.copy()
+        if i==1:clip*=.18
+        if i==2:
+            clip*=.65
+            clip[16000:24000]=0
+            clip[64000:80000]=0
+        if i==3:clip=np.clip(clip*3,-.45,.45)
+        start=t*16000
+        signal[start:start+len(clip)]=clip
+    # Background noise only during the impaired section.
+    signal[20*16000:65*16000]+=rng.normal(0,.008,45*16000).astype(np.float32)
+    wav=root/'degraded.wav'
+    with wave.open(str(wav),'wb') as f:
+        f.setparams((1,2,16000,0,'NONE','not compressed'))
+        f.writeframes((np.clip(signal,-1,.9999)*32768).astype('<i2').tobytes())
+    video=root/'degraded.mp4'
+    ff(['-f','lavfi','-i','color=white:s=960x540:r=25:d=50',
+        '-f','lavfi','-i','color=blue:s=960x540:r=25:d=50','-i',str(wav),
+        '-filter_complex_threads','2','-filter_complex','[0:v][1:v]concat=n=2:v=1:a=0[v]',
+        '-map','[v]','-map','2:a','-c:v','libx264','-preset','ultrafast','-threads','2',
+        '-c:a','aac','-b:a','32k',str(video)])
+    data={'case':'degraded','duration_seconds':duration,'speech_starts':starts}
+    try:
+        out,status,errors=measured(lambda:run_job(video,root,core.Options(model='base',language='en')))
+        data['processing']=measured.stats
+        assert status=='Готово',(status,errors)
+        for name in ('slides.pdf','slides.csv','audio.mp3','lecture.srt','lecture.txt'):
+            assert core.valid(out/name),name
+        with (out/'slides.csv').open(encoding='utf-8-sig') as f:
+            times=[float(r['seconds']) for r in csv.DictReader(f,delimiter=';')]
+        data['slide_times']=times
+        assert times==[0.,50.],times
+        srt=(out/'lecture.srt').read_text(encoding='utf-8')
+        data['transcript']=srt
+        data['keywords']=sorted(set(re.findall(r'\b(?:fish|water|biology|lecture|gills)\b',srt.lower())))
+        assert len(data['keywords'])>=2,srt
+        assert abs(core.audio_duration(out/'audio.mp3',threading.Event())-duration)<1
+        data['status']='pass'
+    except Exception:
+        data['status']='fail'
+        raise
+    finally:
+        report(root,data)
+
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('--case',choices=['long','ru','video'],required=True)
+    p.add_argument('--case',choices=['long','ru','ru-small','video','degraded'],required=True)
     p.add_argument('--fixture',type=Path)
     args=p.parse_args()
     root=Path('extended-output').resolve();root.mkdir(exist_ok=True)
     if args.case=='video':video_case(root)
     else:
         assert args.fixture and args.fixture.is_file()
-        speech_case(root,args.fixture,'ru' if args.case=='ru' else 'en',args.case=='long')
+        if args.case=='degraded':degraded_case(root,args.fixture)
+        else:speech_case(root,args.fixture,'ru' if args.case.startswith('ru') else 'en',args.case=='long','small' if args.case=='ru-small' else None)
 
 if __name__=='__main__':
     main()
