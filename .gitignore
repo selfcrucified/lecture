@@ -4,3 +4,4 @@ __pycache__/
 ci-output/
 ci-speech.wav
 LECTURE_output/
+.ocr/
