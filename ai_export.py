@@ -8,7 +8,7 @@ import zipfile
 from core import Cancelled, check, lock
 
 # PDF contains the slide images; individual JPEGs would duplicate it.
-TEXT_FILES=('slides.csv','lecture.srt','lecture.txt','slide_text.json')
+TEXT_FILES=('slides.csv','lecture.srt','lecture.txt','slide_text.json','regions.json')
 PARTIAL_FILES=('lecture.partial.srt','lecture.partial.txt')
 BUFFER=1024*1024
 
