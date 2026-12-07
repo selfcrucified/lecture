@@ -106,7 +106,7 @@ def speech_case(root, fixture, language, long, model=None):
         assert [e[0] for e in entries]==list(range(1,len(entries)+1))
         coverage=[]
         for t in offsets:
-            hits=[e for e in entries if e[1]<t+voice_seconds+2 and e[2]>t-2]
+            hits=[e for e in entries if t-2 <= (e[1]+e[2])/2 <= t+voice_seconds+2]
             coverage.append({'offset':t,'segments':len(hits),'text':' '.join(e[3] for e in hits)})
         data.update({'segments':len(entries),'coverage':coverage,
                      'covered_phrases':sum(bool(c['segments']) for c in coverage)})
