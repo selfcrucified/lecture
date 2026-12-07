@@ -198,8 +198,8 @@ def ocr_candidate_batch(crops,out,stop,exe,langs):
 
 def slide_text_is_valid(text,confidence):
     """OCR is a second opinion, not a hard requirement for diagram-heavy slides."""
-    words=re.findall(r'[^\\W_]{2,}',text or '',flags=re.UNICODE)
-    lines=[line for line in (text or '').splitlines() if len(re.findall(r'[^\\W_]{2,}',line,flags=re.UNICODE))>=2]
+    words=re.findall(r'[^\W_]{2,}',text or '',flags=re.UNICODE)
+    lines=[line for line in (text or '').splitlines() if len(re.findall(r'[^\W_]{2,}',line,flags=re.UNICODE))>=2]
     chars=sum(ch.isalnum() for ch in (text or ''))
     return (chars>=18 and len(words)>=3 and (len(lines)>=2 or confidence>=.72)) or confidence>=.84
 
