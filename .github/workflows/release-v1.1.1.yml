@@ -1,0 +1,49 @@
+name: Publish verified LECTURE v1.1.1
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.1.1.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: lecture-release-v1.1.1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERIFIED_SHA: 533b051bf0b432b951bfae845b337d89d4239010
+      PORTABLE_RUN: '47807139591'
+      TEST_RUN: '47807139658'
+    steps:
+      - name: Verify successful build and regression runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for id in "$PORTABLE_RUN" "$TEST_RUN"; do
+            test "$(gh run view "$id" --json conclusion --jq .conclusion)" = success
+            test "$(gh run view "$id" --json headSha --jq .headSha)" = "$VERIFIED_SHA"
+          done
+      - name: Retrieve verified artifact
+        run: |
+          gh run download "$PORTABLE_RUN" -n LECTURE-Windows-x64 -D release
+          test -s release/LECTURE-Windows-x64.zip
+          unzip -tq release/LECTURE-Windows-x64.zip
+          (cd release && sha256sum LECTURE-Windows-x64.zip > SHA256SUMS.txt)
+      - name: Publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v1.1.1 >/dev/null 2>&1; then
+            echo 'Release v1.1.1 already exists; refusing to overwrite.'
+            exit 1
+          fi
+          gh release create v1.1.1 release/LECTURE-Windows-x64.zip release/SHA256SUMS.txt \
+            --target "$VERIFIED_SHA" --title 'LECTURE. 1.1.1' --latest \
+            --notes 'Добавлена кнопка «Экспорт для ИИ · ZIP» для отдельной лекции и очереди. Архив содержит слайды, таймкоды, SRT, TXT, OCR и описание материалов; без видео и MP3. Проверены 31 регрессионный тест на четырёх конфигурациях, OCR, Whisper и переносимая Windows-сборка. Распакуйте весь архив и запустите LECTURE.exe. Версия релиза 1.1.1, внутренний номер движка 1.1 сохранён для совместимости контрольных точек. Сборка не подписана.'
