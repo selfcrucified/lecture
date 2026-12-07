@@ -196,7 +196,7 @@ def ocr_candidate_batch(crops,out,stop,exe,langs):
             return [str(x) for x in result]
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
-REGION_WINDOW=30.0
+REGION_WINDOW=15.0
 REGION_SAMPLE=1.5
 
 def slide_text_is_valid(text,confidence):
