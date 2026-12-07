@@ -70,6 +70,21 @@ class Tests(unittest.TestCase):
             wf.setparams((2,2,44100,0,'NONE','not compressed'))
             wf.writeframes(b'\x00'*8)
         with self.assertRaises(ValueError):core.whisper_samples(p)
+    def test_vad_retry_for_non_silent_audio(self):
+        calls=[];logs=[]
+        class Model:
+            def transcribe(self,samples,**kwargs):
+                calls.append(kwargs['vad_filter'])
+                return iter([] if kwargs['vad_filter'] else [types.SimpleNamespace(text='Рыбы')]),None
+        result=list(core.recognize_segments(Model(),core.np.full(16000,.02,dtype=core.np.float32),'ru',threading.Event(),logs.append))
+        self.assertEqual(calls,[True,False]);self.assertEqual(result[0].text,'Рыбы');self.assertTrue(logs)
+    def test_vad_no_retry_for_silence(self):
+        calls=[]
+        class Model:
+            def transcribe(self,samples,**kwargs):
+                calls.append(kwargs['vad_filter']);return iter([]),None
+        result=list(core.recognize_segments(Model(),core.np.zeros(16000,dtype=core.np.float32),'ru',threading.Event(),lambda _:None))
+        self.assertEqual(calls,[True]);self.assertEqual(result,[])
     def test_transcript_resume_and_fallback(self):
         calls=[];fail=[True]
         class Model:
