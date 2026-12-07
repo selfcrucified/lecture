@@ -4,6 +4,8 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import ImageTk
+try:from tkinterdnd2 import TkinterDnD, DND_FILES
+except ImportError:TkinterDnD=None;DND_FILES=None
 from core import Options, process, preview, source_info, quick_test, VERSION, ocr_engine
 from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_terms, MAX_CUSTOM_CHARS
 
@@ -67,6 +69,11 @@ class App:
         ttk.Label(logs,textvariable=self.elapsed,foreground=MUTED).grid(row=0,column=1,sticky='e')
         self.log=tk.Text(logs,height=5,bg=PANEL,fg=FG,insertbackground=FG,relief='flat',font=('Consolas',9),wrap='word',state='disabled',padx=8,pady=8)
         self.log.grid(row=1,column=0,columnspan=2,sticky='nsew');scroll=ttk.Scrollbar(logs,command=self.log.yview);scroll.grid(row=1,column=2,sticky='ns');self.log.configure(yscrollcommand=scroll.set)
+        if hasattr(self.video_field,'drop_target_register') and DND_FILES:
+            try:
+                self.video_field.drop_target_register(DND_FILES);self.video_field.dnd_bind('<<Drop>>',self.drop_video)
+                self.fileinfo.set('Перетащи сюда видео или выбери файл')
+            except tk.TclError:pass
         if self.video.get():self.set_video(self.video.get())
         root.protocol('WM_DELETE_WINDOW',self.close);root.after(100,self.poll)
         def detect_ocr():
@@ -113,8 +120,15 @@ class App:
             self.elapsed.set(f'Прошло {h:02d}:{m:02d}:{s:02d}')
     def set_video(self,p):
         self.video.set(p); self.dest.set(str(Path(p).parent/'LECTURE_output')); self.crop=(0.,0.,1.,1.); self.croptext.set('Весь кадр')
-        try:self.fileinfo.set(f'{Path(p).stat().st_size/1024**2:,.1f} МБ'.replace(',',' '))
+        try:self.fileinfo.set(f'{Path(p).stat().st_size/1024**2:.1f} МБ')
         except OSError:self.fileinfo.set('Файл недоступен')
+    def drop_video(self,event):
+        if self.worker and self.worker.is_alive():return 'refuse_drop'
+        try:paths=self.root.tk.splitlist(event.data)
+        except tk.TclError:return 'refuse_drop'
+        if paths and Path(paths[0]).is_file():
+            self.set_video(paths[0]);return 'copy'
+        return 'refuse_drop'
     def choose_video(self):
         p=filedialog.askopenfilename(filetypes=[('Видео','*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.wmv *.ts *.flv'),('Все файлы','*.*')]);
         if p:self.set_video(p)
@@ -245,5 +259,11 @@ class App:
             if messagebox.askyesno('Выход','Остановить обработку и закрыть программу после завершения текущей операции?'):self.closing=True;self.cancel()
         else:self.root.destroy()
 
+def create_root():
+    if TkinterDnD is not None:
+        try:return TkinterDnD.Tk()
+        except (tk.TclError,RuntimeError):pass
+    return tk.Tk()
+
 if __name__=='__main__':
-    root=tk.Tk();App(root);root.mainloop()
+    root=create_root();App(root);root.mainloop()
