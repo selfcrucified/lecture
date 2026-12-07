@@ -31,4 +31,9 @@ with tempfile.TemporaryDirectory(prefix='lecture-ocr-') as tmp:
     assert 'Salmo salar' in plan[0],plan
     assert 'нитрификация' in plan[1],plan
     assert 'нитрификация' not in plan[0],plan
-    print('OCR and timestamp-aware glossary OK')
+    batch=core.worker_command('ocr','--ocr-batch',folder/'0.jpg',folder/'1.jpg')
+    import subprocess,json
+    result=subprocess.run(batch,capture_output=True,timeout=90,check=True,**core.win_kwargs())
+    texts=json.loads(result.stdout.decode('utf-8'))
+    assert len(texts)==2 and 'salmo salar' in texts[0].lower() and 'нитрификация' in texts[1].lower(),texts
+    print('OCR, OCR batch and timestamp-aware glossary OK')
