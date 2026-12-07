@@ -1,5 +1,6 @@
 """Console-only worker entry point for frozen LECTURE builds."""
 import sys
+import json
 import traceback
 
 def main():
@@ -8,9 +9,10 @@ def main():
         from core import whisper_worker
         whisper_worker(args[1:])
     elif mode=='ocr':
-        from ocr_runtime import check, recognize
+        from ocr_runtime import check, recognize, recognize_many
         if args==['--check']:check();print('rus eng',flush=True)
         elif len(args)==2 and args[0]=='--ocr':recognize(args[1])
+        elif len(args)>=2 and args[0]=='--ocr-batch':print(json.dumps(recognize_many(args[1:]),ensure_ascii=False),flush=True)
         else:raise ValueError('Unknown OCR operation')
     elif mode=='smoke' and len(args)==2:
         from pathlib import Path
