@@ -37,6 +37,9 @@ if errorlevel 1 goto failed
 echo ready>".venv\lecture_ready_v11"
 :launch
 if /I "%~1"=="--selftest" goto selftest
+echo Checking integrated OCR...
+"%VPY%" -X utf8 ocr_runtime.py --setup
+if errorlevel 1 echo OCR setup unavailable. LECTURE will still run with filename-based hints.
 "%VPY%" app.py %*
 if errorlevel 1 goto failed
 exit /b 0
