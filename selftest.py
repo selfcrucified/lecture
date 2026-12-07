@@ -77,6 +77,31 @@ class Tests(unittest.TestCase):
         result=slide_detection.smooth_region(previous,current)
         self.assertIs(result,previous)
         self.assertEqual(result['characters'],68);self.assertEqual(result['words'],10);self.assertEqual(result['motion'],.01)
+    def test_temporal_ocr_detector_finds_centered_presentation_window(self):
+        np=__import__('numpy')
+        frames=[]
+        for _ in range(5):
+            image=Image.new('RGB',(640,360),(38,43,52));draw=ImageDraw.Draw(image)
+            draw.rectangle((150,70,490,290),fill=(244,244,238),outline=(15,20,25),width=4)
+            draw.text((175,88),'LECTURE: FISH BIOLOGY',fill=(10,15,20))
+            for j,y in enumerate((125,160,195,230,260)):
+                draw.text((175,y),f'{j+1}. Salmo salar and aquaculture',fill=(10,15,20))
+            frames.append(np.array(image))
+        def ocr(crops):
+            out=[]
+            for crop in crops:
+                gray=__import__('cv2').cvtColor(crop,__import__('cv2').COLOR_RGB2GRAY)
+                white=float((gray>180).mean())
+                out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture\nGrowth reproduction genetics' if .42<=white<=.97 else '')
+            return out
+        found=slide_detection.choose_region(frames,ocr)
+        self.assertIsNotNone(found)
+        x1,y1,x2,y2=found['crop']
+        area=(x2-x1)*(y2-y1)
+        self.assertGreater(x1,.02);self.assertLess(x2,.98)
+        self.assertGreater(y1,.02);self.assertLess(y2,.98)
+        self.assertGreaterEqual(area,slide_detection.MIN_AREA)
+        self.assertLess(area,.88)
     def test_temporal_ocr_detector_tracks_moving_layout(self):
         np=__import__('numpy')
         for side in ('left','right'):
