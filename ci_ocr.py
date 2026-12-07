@@ -1,6 +1,7 @@
 """Real offline Russian/English Tesseract integration check."""
 from pathlib import Path
 import tempfile
+import os
 import threading
 from PIL import Image, ImageDraw, ImageFont
 import core
@@ -9,7 +10,8 @@ import glossary
 with tempfile.TemporaryDirectory(prefix='lecture-ocr-') as tmp:
     root=Path(tmp)
     folder=root/'slides';folder.mkdir()
-    font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',54)
+    font_path=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arial.ttf' if os.name=='nt' else Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+    font=ImageFont.truetype(str(font_path),54)
     texts=['Salmo salar\nOncorhynchus mykiss','Нитрификация\nАммонификация']
     for i,text in enumerate(texts):
         im=Image.new('RGB',(1400,450),'white')
@@ -19,6 +21,7 @@ with tempfile.TemporaryDirectory(prefix='lecture-ocr-') as tmp:
     stop=threading.Event()
     exe,langs=core.ocr_engine(stop)
     assert exe and 'rus' in langs and 'eng' in langs,(exe,langs)
+    if os.environ.get('LECTURE_REQUIRE_PRIVATE_OCR')=='1':assert exe=='@lecture-tesserocr',exe
     opt=core.Options(auto_glossary=True)
     result=core.automatic_glossary(root,opt,stop,lambda *_:None,print)
     print('OCR:',result)
