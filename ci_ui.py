@@ -10,6 +10,7 @@ try:
     root.update()
     assert root.winfo_width()>=690
     assert ui.glossary_profile.get()==app.AUTO
+    assert str(ui.exportbtn.cget('state'))=='disabled'
     assert ui.advanced_summary.get().startswith('small')
     assert hasattr(ui.video_field,'drop_target_register')
     assert hasattr(root,'TkdndVersion'), 'TkDND failed to initialize'
