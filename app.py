@@ -10,6 +10,7 @@ except ImportError:TkinterDnD=None;DND_FILES=None
 from core import Options, process, preview, source_info, quick_test, VERSION, ocr_engine
 from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_terms, MAX_CUSTOM_CHARS
 from batch import run_batch
+from ai_export import export_zip, available_materials
 
 BG='#151515'; FG='#ededed'; MUTED='#a0a0a0'; PANEL='#232323'; BLUE='#db454c'
 
@@ -18,7 +19,7 @@ class App:
         self.root=root; root.title('LECTURE.  /  '+VERSION); root.geometry('820x690'); root.minsize(690,570); root.configure(bg=BG)
         self.events=queue.Queue(); self.worker=None; self.stop=threading.Event(); self.last_out=None; self.crop=(0.,0.,1.,1.); self.closing=False
         self.video=tk.StringVar(value=sys.argv[1] if len(sys.argv)>1 else ''); self.dest=tk.StringVar(); self.croptext=tk.StringVar(value='Весь кадр'); self.model=tk.StringVar(value='small'); self.local=tk.StringVar(); self.language=tk.StringVar(value='Русский'); self.device=tk.StringVar(value='CPU (без видеокарты)'); self.sensitivity=tk.StringVar(value='Обычная'); self.interval=tk.StringVar(value='1'); self.stable=tk.StringVar(value='2'); self.res=tk.StringVar(value='1920'); self.slides=tk.BooleanVar(value=True); self.audio=tk.BooleanVar(value=True); self.srt=tk.BooleanVar(value=True); self.status=tk.StringVar(value='Выбери видеозапись лекции.'); self.percent=tk.StringVar(value='0%')
-        self.ocr_status=tk.StringVar(value='OCR: проверка…'); self.fileinfo=tk.StringVar(value='Файл не выбран'); self.elapsed=tk.StringVar(value=''); self.started=None; self.settings_widgets=[]; self.batch_files=[]
+        self.ocr_status=tk.StringVar(value='OCR: проверка…'); self.fileinfo=tk.StringVar(value='Файл не выбран'); self.elapsed=tk.StringVar(value=''); self.started=None; self.settings_widgets=[]; self.batch_files=[]; self.export_records=[]
         self.glossary_profile=tk.StringVar(value=AUTO); self.custom_glossary=''; self.lecture_context=''
         try:self.glossary_data=load_glossary()
         except (OSError,ValueError):self.glossary_data={};self.glossary_profile.set(OFF)
@@ -62,6 +63,7 @@ class App:
         self.cancelbtn=ttk.Button(controls,text='Стоп',command=self.cancel,state='disabled');self.cancelbtn.grid(row=0,column=1,padx=8)
         self.testbtn=ttk.Button(controls,text='Тест 30 сек',command=lambda:self.start(True));self.testbtn.grid(row=0,column=2,padx=(0,8))
         self.openbtn=ttk.Button(controls,text='Результаты',command=self.open_out,state='disabled');self.openbtn.grid(row=0,column=3)
+        self.exportbtn=ttk.Button(controls,text='Экспорт для ИИ · ZIP',command=self.export_ai,state='disabled');self.exportbtn.grid(row=1,column=0,columnspan=4,sticky='ew',pady=(8,0))
         line=ttk.Frame(main);line.grid(row=3,column=0,sticky='ew');line.columnconfigure(0,weight=1)
         status_label=ttk.Label(line,textvariable=self.status,foreground=MUTED,wraplength=560);status_label.grid(row=0,column=0,sticky='w')
         line.bind('<Configure>',lambda e:status_label.configure(wraplength=max(150,e.width-65)))
@@ -275,12 +277,14 @@ class App:
         except (OSError,ValueError) as exc:messagebox.showerror('Словарь',str(exc));return
         if len(jobs)>1 and self.crop!=(0.,0.,1.,1.) and not messagebox.askyesno('Очередь','Выбранная область слайда применяется ко всем видео. Продолжить?'):return
         self.lock_settings(True);self.started=time.monotonic();self.update_elapsed()
-        self.stop.clear(); self.last_out=None; self.startbtn.configure(state='disabled'); self.testbtn.configure(state='disabled'); self.cancelbtn.configure(state='normal'); self.openbtn.configure(state='disabled'); self.log.configure(state='normal');self.log.delete('1.0','end');self.log.configure(state='disabled');self.bar.stop();self.bar.configure(mode='determinate',value=0); self.percent.set('0%');self.status.set('Подготовка…')
+        self.stop.clear(); self.last_out=None; self.export_records=[];self.exportbtn.configure(state='disabled'); self.startbtn.configure(state='disabled'); self.testbtn.configure(state='disabled'); self.cancelbtn.configure(state='normal'); self.openbtn.configure(state='disabled'); self.log.configure(state='normal');self.log.delete('1.0','end');self.log.configure(state='disabled');self.bar.stop();self.bar.configure(mode='determinate',value=0); self.percent.set('0%');self.status.set('Подготовка…')
         def job():
             try:
                 progress=lambda f,m:self.events.put(('progress',f,m));log=lambda s:self.events.put(('log',s))
-                if len(jobs)>1:res=run_batch(jobs,dest,self.stop,progress,log)
-                else:res=(quick_test if test else process)(jobs[0][0],dest,jobs[0][1],self.stop,progress,log)
+                if len(jobs)>1:res=run_batch(jobs,dest,self.stop,progress,log,on_result=lambda rec:self.events.put(('record',rec)))
+                else:
+                    res=(quick_test if test else process)(jobs[0][0],dest,jobs[0][1],self.stop,progress,log)
+                    self.events.put(('record',{'source':str(jobs[0][0]),'output':str(res[0]),'status':res[1],'test':test}))
                 self.events.put(('done',*res))
             except Exception: self.events.put(('error',traceback.format_exc()))
         self.worker=threading.Thread(target=job,daemon=True);self.worker.start()
@@ -293,6 +297,7 @@ class App:
             while True:
                 event=self.events.get_nowait(); kind=event[0]
                 if kind=='ocr':self.ocr_status.set(event[1])
+                elif kind=='record':self.export_records.append(event[1])
                 elif kind=='log':self.append(event[1])
                 elif kind=='progress':
                     _,f,msg=event;self.status.set(msg)
@@ -301,6 +306,14 @@ class App:
                         self.percent.set('…')
                     else:
                         self.bar.stop();self.bar.configure(mode='determinate',value=max(0,min(100,f*100)));self.percent.set(f'{max(0,min(100,f*100)):.0f}%')
+                elif kind in ('export_done','export_error'):
+                    self.update_elapsed();self.started=None;self.lock_settings(False);self.bar.stop()
+                    self.startbtn.configure(state='normal');self.testbtn.configure(state='normal');self.cancelbtn.configure(state='disabled');self.exportbtn.configure(state='normal')
+                    if kind=='export_done':
+                        self.bar.configure(mode='determinate',value=100);self.percent.set('100%');self.status.set('ZIP готов');self.append('Архив: '+str(event[1]))
+                    else:
+                        self.bar.configure(mode='determinate',value=0);self.percent.set('0%');self.status.set('Экспорт остановлен' if self.stop.is_set() else 'Ошибка экспорта');self.append(event[1])
+                    if self.closing:self.root.destroy();return
                 elif kind in ('done','error'):
                     self.update_elapsed();self.started=None;self.lock_settings(False)
                     self.bar.stop();self.startbtn.configure(state='normal');self.testbtn.configure(state='normal');self.cancelbtn.configure(state='disabled')
@@ -308,11 +321,30 @@ class App:
                         _,out,status,errors=event; self.last_out=out;self.openbtn.configure(state='normal');self.status.set(status)
                         if errors:self.append('\nОшибки:\n'+'\n'.join(errors))
                     else:self.status.set('Ошибка');self.append(event[1])
+                    if any(r.get('output') and available_materials(r['output']) for r in self.export_records):self.exportbtn.configure(state='normal')
                     if self.closing:self.root.destroy();return
         except queue.Empty:pass
         self.update_elapsed()
         self.root.after(100,self.poll)
     def cancel(self):self.stop.set();self.cancelbtn.configure(state='disabled');self.status.set('Остановка после текущей операции…')
+    def export_ai(self):
+        if self.worker and self.worker.is_alive():return
+        records=[dict(r) for r in self.export_records if r.get('output') and available_materials(r['output'])]
+        if not records:return
+        if any(r.get('status')!='Готово' or r.get('test') for r in records):
+            if not messagebox.askyesno('Экспорт','В архив войдут неполные или тестовые материалы. Продолжить?'):return
+        name=(Path(records[0]['source']).stem+'_AI.zip') if len(records)==1 else 'LECTURE_AI.zip'
+        path=filedialog.asksaveasfilename(parent=self.root,title='Экспорт материалов для ИИ',defaultextension='.zip',filetypes=[('ZIP-архив','*.zip')],initialfile=name,initialdir=str(self.last_out or Path.home()))
+        if not path:return
+        self.lock_settings(True);self.stop.clear();self.started=time.monotonic()
+        self.startbtn.configure(state='disabled');self.testbtn.configure(state='disabled');self.exportbtn.configure(state='disabled');self.cancelbtn.configure(state='normal')
+        self.status.set('Создание ZIP…');self.bar.configure(mode='determinate',value=0);self.percent.set('0%')
+        def job():
+            try:
+                out=export_zip(records,path,self.stop,lambda f,m:self.events.put(('progress',f,m)))
+                self.events.put(('export_done',out))
+            except Exception as exc:self.events.put(('export_error',str(exc) or 'Экспорт отменён'))
+        self.worker=threading.Thread(target=job,daemon=True);self.worker.start()
     def open_out(self):
         if self.last_out:
             if os.name=='nt':os.startfile(self.last_out)
