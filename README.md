@@ -4,6 +4,6 @@
 
 Windows: запустите `START.bat`. Для самопроверки — `SELFTEST.bat`.
 
-[Инструкция](README.txt) · [Отчёт локальных испытаний](TEST_REPORT.txt) · [Автоматические тесты](https://github.com/selfcrucified/lecture./actions).
+[Инструкция](README.txt) · [Отчёт локальных испытаний](TEST_REPORT.txt) · [Автоматические тесты](https://github.com/selfcrucified/lecture/actions).
 
 Первый запуск требует доступа к интернету для загрузки зависимостей и модели Whisper. Все исходные видео и результаты остаются на вашем компьютере.
