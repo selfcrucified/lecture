@@ -11,6 +11,7 @@ on:
       - 'requirements.txt'
       - 'ocr_runtime.py'
       - 'core.py'
+      - 'visual_detector.py'
       - 'lecture.spec'
       - 'worker.py'
       - 'package_smoke.py'
