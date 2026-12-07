@@ -130,7 +130,7 @@ def preview(path,seconds=0):
 
 @dataclass
 class Options:
-    interval:float=1.; sensitivity:float=.025; stable:float=2.; crop:tuple=(0.,0.,1.,1.)
+    interval:float=1.; sensitivity:float=.008; stable:float=2.; crop:tuple=(0.,0.,1.,1.)
     slides:bool=True; audio:bool=True; transcript:bool=True; model:str='small'; language:str|None='ru'; device:str='cpu'; max_width:int=1920
     terms:tuple=(); context:str=''; auto_glossary:bool=False; title:str=''
 
@@ -208,7 +208,8 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
                 tick()
                 if len(raw)!=size:raise RuntimeError('Неполный видеокадр; возможно, видео повреждено.')
                 t=start+i*opt.interval;full=np.frombuffer(raw,dtype=np.uint8).reshape(h2,w2,3)
-                detected=extract_region(full,opt.crop)
+                preferred=candidate[5] if candidate is not None else None
+                detected=extract_region(full,opt.crop,preferred)
                 if detected is None:
                     candidate=None
                 else:
