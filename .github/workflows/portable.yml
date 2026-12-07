@@ -3,6 +3,12 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'app.py'
+      - 'ai_export.py'
+      - 'batch.py'
+      - 'glossary.py'
+      - 'glossary.json'
+      - 'requirements.txt'
       - 'ocr_runtime.py'
       - 'core.py'
       - 'lecture.spec'
