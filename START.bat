@@ -23,8 +23,8 @@ goto finish
 :verify
 if not exist "%VPY%" goto failed
 :deps
-if not exist ".venv\lecture_ready_v11" goto install_deps
-"%VPY%" -c "import cv2, imageio_ffmpeg, PIL, faster_whisper, tkinter" >nul 2>nul
+if not exist ".venv\lecture_ready_ui1" goto install_deps
+"%VPY%" -c "import cv2, imageio_ffmpeg, PIL, faster_whisper, tkinter, tkinterdnd2" >nul 2>nul
 if not errorlevel 1 goto launch
 :install_deps
 echo Installing local dependencies. Internet required for first setup.
@@ -32,9 +32,9 @@ echo Installing local dependencies. Internet required for first setup.
 if errorlevel 1 goto failed
 "%VPY%" -m pip install -r requirements.txt
 if errorlevel 1 goto failed
-"%VPY%" -c "import cv2, imageio_ffmpeg, PIL, faster_whisper, tkinter"
+"%VPY%" -c "import cv2, imageio_ffmpeg, PIL, faster_whisper, tkinter, tkinterdnd2"
 if errorlevel 1 goto failed
-echo ready>".venv\lecture_ready_v11"
+echo ready>".venv\lecture_ready_ui1"
 :launch
 if /I "%~1"=="--selftest" goto selftest
 echo Checking integrated OCR...
