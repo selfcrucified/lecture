@@ -9,7 +9,7 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image
 from glossary import whisper_hints, load_glossary, terms_for_window
-from slide_detection import choose_region, smooth_region
+from slide_detection import choose_region, smooth_region, extract_region
 
 VERSION='1.2'
 cv2.setNumThreads(2)
@@ -209,11 +209,11 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
     rows=[(t,folder/name) for t,name in saved.get('rows',[])]
     regions=dict(saved.get('regions',{}))
     if any(not valid(p) for _,p in rows):raise RuntimeError('Сохранённый слайд отсутствует; удали slide_state.json и запусти повторно.')
-    anchor=None;candidate=None;rejected=None;previous_full=None
+    anchor=None;candidate=None;rejected=None;previous_full=None;active_roi=None
     if rows:
         with Image.open(rows[-1][1]) as im:anchor=signature(np.array(im.convert('RGB')))
     ocr_backend=None
-    if opt.crop==(0.,0.,1.,1.):
+    if opt.auto_detect:
         try:ocr_backend=ocr_engine(stop)
         except Cancelled:raise
         except Exception as exc:log(f'Проверка OCR для детектора недоступна: {exc}')
@@ -224,7 +224,7 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         save_json(state,{'rows':[(t,p.name) for t,p in rows],'regions':regions,'next':next_time,'done':done})
     def verify_candidate(c):
         if c[7]=='manual':return True
-        if ocr_backend is None:return c[6]>=.55
+        if ocr_backend is None:return c[6]>=.84
         exe,langs=ocr_backend;tmp=None
         try:
             with tempfile.NamedTemporaryFile(prefix='lecture-slide-check-',suffix='.jpg',dir=out,delete=False) as handle:tmp=Path(handle.name)
@@ -270,13 +270,21 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
                 tick()
                 if len(raw)!=size:raise RuntimeError('Неполный видеокадр; возможно, видео повреждено.')
                 t=start+i*opt.interval;full=np.frombuffer(raw,dtype=np.uint8).reshape(h2,w2,3)
-                preferred=candidate[5] if candidate is not None else None
-                detected=extract_region(full,opt.crop,preferred,previous_full)
+                preferred=candidate[5] if candidate is not None else active_roi
+                if opt.auto_detect:
+                    detected=extract_region(full,(0.,0.,1.,1.),preferred,previous_full)
+                elif opt.crop==(0.,0.,1.,1.):
+                    detected=(full.copy(),(0.,0.,1.,1.),1.0,'manual')
+                else:
+                    detected=extract_region(full,opt.crop,None,previous_full)
                 previous_full=full.copy()
                 if detected is None:
-                    candidate=None
+                    candidate=None;active_roi=None
                 else:
-                    frame,roi,confidence,source=detected;sig=signature(frame);q=sharpness(sig);seen+=1
+                    frame,roi,confidence,source=detected
+                    if source=='automatic' and active_roi is not None and roi!=active_roi:candidate=None
+                    active_roi=roi
+                    sig=signature(frame);q=sharpness(sig);seen+=1
                     if rejected is not None and difference(rejected,sig)<max(.008,opt.sensitivity*.8):
                         candidate=None
                     elif anchor is not None and difference(anchor,sig)<opt.sensitivity:
