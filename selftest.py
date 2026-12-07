@@ -1,0 +1,96 @@
+"""Local regression checks; Whisper is deliberately simulated, not benchmarked."""
+import csv, json, os, struct, subprocess, sys, tempfile, threading, time, types, unittest, wave
+from pathlib import Path
+from unittest.mock import patch
+from PIL import Image
+import core
+
+class Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory(prefix='lecture-tests-');cls.base=Path(cls.tmp.name)
+        cls.video=cls.base/'тест лекция.mp4';cls.noaudio=cls.base/'без звука.mp4'
+        ff=core.ffmpeg()
+        subprocess.run([ff,'-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=white:s=640x360:r=5:d=5','-f','lavfi','-i','color=blue:s=640x360:r=5:d=5','-f','lavfi','-i','color=red:s=640x360:r=5:d=5','-f','lavfi','-i','sine=frequency=440:duration=15','-filter_complex','[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]','-map','[v]','-map','3:a','-c:v','libx264','-threads','2','-c:a','aac',str(cls.video)],check=True)
+        subprocess.run([ff,'-hide_banner','-loglevel','error','-y','-i',str(cls.video),'-an','-c:v','copy',str(cls.noaudio)],check=True)
+    @classmethod
+    def tearDownClass(cls):cls.tmp.cleanup()
+    def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
+        return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    def test_normal_and_resume(self):
+        out,s,e=self.run_job();self.assertEqual(s,'Готово',e)
+        with (out/'slides.csv').open(encoding='utf-8-sig') as f:rows=list(csv.DictReader(f,delimiter=';'))
+        self.assertEqual([float(r['seconds']) for r in rows],[0.,5.,10.]);self.assertTrue((out/'slides.pdf').read_bytes().startswith(b'%PDF'));self.assertTrue(core.valid(out/'audio.mp3'))
+        with patch.object(core,'extract_slides',side_effect=AssertionError('should skip')),patch.object(core,'extract_audio',side_effect=AssertionError('should skip')):
+            o,s,e=self.run_job();self.assertEqual(o,out);self.assertEqual(s,'Готово',e)
+    def test_cancel_slide_resume(self):
+        stop=threading.Event()
+        def log(s):
+            if 'Слайд 001' in s:stop.set()
+        out,s,e=self.run_job(stop=stop,log=log);self.assertEqual(s,'Остановлено');self.assertTrue((out/'slide_state.json').exists())
+        o,s,e=self.run_job();self.assertEqual(o,out);self.assertEqual(s,'Готово',e);self.assertEqual(len(list((o/'slides').glob('*.jpg'))),3)
+    def test_pdf_failure_resume(self):
+        with patch.object(core,'slide_pdf',side_effect=OSError('simulated PDF failure')):out,s,e=self.run_job()
+        self.assertEqual(s,'Завершено с ошибками');self.assertTrue((out/'audio.mp3').exists());self.assertTrue(core.read_json(out/'slide_state.json')['done'])
+        o,s,e=self.run_job();self.assertEqual(o,out);self.assertEqual(s,'Готово',e);self.assertTrue((o/'slides.pdf').exists())
+    def test_no_audio(self):
+        out,s,e=self.run_job(video=self.noaudio,opt=core.Options());self.assertEqual(s,'Завершено с ошибками');self.assertTrue((out/'slides.pdf').exists());self.assertFalse((out/'audio.mp3').exists());self.assertIn('аудиодорожки',' '.join(e))
+    def test_broken_file(self):
+        bad=self.base/'broken.mp4';bad.write_bytes(b'not video');out,s,e=self.run_job(video=bad);self.assertEqual(s,'Завершено с ошибками');self.assertTrue(e)
+    def test_empty_file(self):
+        bad=self.base/'empty.mp4';bad.touch()
+        with self.assertRaises(ValueError):self.run_job(video=bad)
+    def test_low_space(self):
+        with patch.object(core.shutil,'disk_usage',return_value=types.SimpleNamespace(free=1024)):
+            with self.assertRaisesRegex(OSError,'Недостаточно места'):self.run_job()
+    def test_lock(self):
+        p=self.base/'test.lock'
+        with core.lock(p):
+            with self.assertRaises(RuntimeError):
+                with core.lock(p):pass
+        with core.lock(p):pass
+    def test_watchdog_cancel(self):
+        stop=threading.Event();timer=threading.Timer(.3,stop.set);timer.start();t=time.monotonic()
+        try:
+            with self.assertRaises(core.Cancelled):
+                with core.watched([sys.executable,'-c','import time;time.sleep(30)'],stop) as (p,tick,verify,err):p.stdout.read(1);verify()
+            self.assertLess(time.monotonic()-t,5)
+        finally:timer.cancel()
+    def test_transcript_resume_and_fallback(self):
+        calls=[];fail=[True]
+        class Model:
+            def __init__(self,*args,device='cpu',**kwargs):
+                if device=='cuda':raise RuntimeError('simulated CUDA error')
+            def transcribe(self,wav,**kwargs):
+                calls.append(wav)
+                if fail[0] and len(calls)==2:raise RuntimeError('simulated model failure')
+                with wave.open(wav) as wf:d=wf.getnframes()/wf.getframerate()
+                return iter([types.SimpleNamespace(start=.5,end=min(3.5,d),text='Тест')] if d>.5 else []),types.SimpleNamespace(language='ru')
+        fake=types.SimpleNamespace(WhisperModel=Model);opt=core.Options(slides=False,transcript=True,device='cuda')
+        with patch.dict(sys.modules,{'faster_whisper':fake}),patch.object(core,'CHUNK',5),patch.object(core,'OVERLAP',0):
+            out,s,e=self.run_job(opt=opt);self.assertEqual(s,'Завершено с ошибками');self.assertEqual(len(list((out/'transcript_chunks').glob('*.json'))),1);self.assertTrue((out/'lecture.partial.srt').exists());self.assertTrue((out/'audio.mp3').exists())
+            fail[0]=False;before=len(calls);o,s,e=self.run_job(opt=opt);self.assertEqual(o,out);self.assertEqual(s,'Готово',e);self.assertEqual(len(calls)-before,__import__('math').ceil(core.audio_duration(out/'audio.mp3',threading.Event())/5)-1);self.assertIn('00:00:10,500', (out/'lecture.srt').read_text());self.assertFalse((out/'lecture.partial.srt').exists())
+    def test_isolated_whisper(self):
+        stub=self.base/self._testMethodName;stub.mkdir()
+        (stub/'faster_whisper.py').write_text("from types import SimpleNamespace as S\nclass WhisperModel:\n def __init__(self,*a,**k):pass\n def transcribe(self,*a,**k):return iter([S(start=1.,end=2.,text='mock child')]),S(language='ru')\n",encoding='utf-8')
+        with patch.dict(os.environ,{'PYTHONPATH':str(stub)+os.pathsep+os.environ.get('PYTHONPATH','')}):
+            o,s,e=core.process(self.video,stub/'out',core.Options(slides=False),threading.Event(),lambda *_:None,lambda _:None)
+        self.assertEqual(s,'Готово',e);self.assertIn('mock child',(o/'lecture.srt').read_text())
+    def test_isolated_whisper_cancel(self):
+        stub=self.base/self._testMethodName;stub.mkdir()
+        (stub/'faster_whisper.py').write_text("import time\nclass WhisperModel:\n def __init__(self,*a,**k):time.sleep(60)\n",encoding='utf-8')
+        stop=threading.Event()
+        def log(s):
+            if s.startswith('Whisper:'):stop.set()
+        with patch.dict(os.environ,{'PYTHONPATH':str(stub)+os.pathsep+os.environ.get('PYTHONPATH','')}):
+            o,s,e=core.process(self.video,stub/'out',core.Options(slides=False),stop,lambda *_:None,log)
+        self.assertEqual(s,'Остановлено');self.assertTrue((o/'audio.mp3').exists());self.assertFalse((o/'lecture.srt').exists())
+    def test_quick_test(self):
+        o,s,e=core.quick_test(self.video,self.base/self._testMethodName,core.Options(transcript=False),threading.Event(),lambda *_:None,lambda _:None);self.assertEqual(s,'Готово',e);self.assertTrue((o/'slides.pdf').exists())
+    def test_many_slides(self):
+        root=self.base/self._testMethodName;root.mkdir();p=root/'slide.jpg';Image.new('RGB',(1920,1080),'gray').save(p,quality=94)
+        core.slide_pdf([(i*10,p) for i in range(350)],root/'large.pdf');self.assertTrue(core.valid(root/'large.pdf'))
+        # Check PDF xref and page tree (independent PDF render is done in packaging QA).
+        data=(root/'large.pdf').read_bytes();self.assertIn(b'/Count 350',data);self.assertIn(b'%%EOF',data)
+
+if __name__=='__main__':unittest.main(verbosity=2)

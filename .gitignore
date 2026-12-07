@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+ci-output/
+ci-speech.wav
+LECTURE_output/
