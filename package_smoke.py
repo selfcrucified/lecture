@@ -46,11 +46,13 @@ def main():
     subprocess.run([str(worker),'smoke',str(video),str(dest)],cwd=root,env=env,check=True,timeout=900)
     jobs=list(dest.glob('*/job.json'));assert len(jobs)==1,jobs
     out=jobs[0].parent
-    for name in ('slides.pdf','slides.csv','audio.mp3','lecture.srt','lecture.txt','slide_text.json','glossary_plan.json'):
+    for name in ('slides.pdf','slides.csv','regions.json','audio.mp3','lecture.srt','lecture.txt','slide_text.json','glossary_plan.json'):
         assert (out/name).is_file() and (out/name).stat().st_size>0,name
     text=(out/'lecture.srt').read_text(encoding='utf-8')
     assert len(set(re.findall(r'\b(?:fish|water|biology|lecture|gills)\b',text.lower())))>=2,text
     assert 'salmo salar' in (out/'slide_text.json').read_text(encoding='utf-8').lower()
+    region_map=json.loads((out/'regions.json').read_text(encoding='utf-8'))
+    assert any(item.get('crop') for item in region_map['regions']),region_map
     with (out/'slides.csv').open(encoding='utf-8-sig',newline='') as f:
         slide_rows=list(csv.DictReader(f,delimiter=';'))
     assert slide_rows and float(slide_rows[0]['width'])*float(slide_rows[0]['height'])>=.24,slide_rows
