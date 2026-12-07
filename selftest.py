@@ -94,6 +94,7 @@ class Tests(unittest.TestCase):
             if side=='left':self.assertLess(x1,.2);self.assertLess(x2,.75)
             else:self.assertGreater(x1,.25);self.assertGreater(x2,.8)
             self.assertGreaterEqual(found['score'],slide_detection.MIN_SCORE)
+            x1,y1,x2,y2=found['crop'];self.assertGreaterEqual((x2-x1)*(y2-y1),slide_detection.MIN_AREA)
         blank=[]
         for i in range(5):
             image=Image.new('RGB',(640,360),(70,85,95));draw=ImageDraw.Draw(image)
