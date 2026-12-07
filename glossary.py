@@ -34,10 +34,9 @@ def custom_terms(text):
 
 def select_terms(profile,custom='',title=''):
     personal=custom_terms(custom)
-    if profile==OFF:return tuple(personal)
-    data=load_glossary()
-    if profile not in data:raise ValueError('Неизвестная тема словаря.')
-    pool=data[profile]
+    data=load_glossary() if profile!=OFF else {}
+    if profile!=OFF and profile not in data:raise ValueError('Неизвестная тема словаря.')
+    pool=data.get(profile,[])
     words=set(re.findall(r'[^\W\d_]{4,}',title.casefold().replace('ё','е')))
     def score(term):
         tokens=re.findall(r'[^\W\d_]{4,}',term.casefold().replace('ё','е'))
