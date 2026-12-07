@@ -31,9 +31,8 @@ with tempfile.TemporaryDirectory(prefix='lecture-ocr-') as tmp:
     assert 'Salmo salar' in plan[0],plan
     assert 'нитрификация' in plan[1],plan
     assert 'нитрификация' not in plan[0],plan
-    batch=core.worker_command('ocr','--ocr-batch',folder/'0.jpg',folder/'1.jpg')
-    import subprocess,json
-    result=subprocess.run(batch,capture_output=True,timeout=90,check=True,**core.win_kwargs())
-    texts=json.loads(result.stdout.decode('utf-8'))
+    from PIL import Image
+    crops=[__import__('numpy').array(Image.open(folder/name).convert('RGB')) for name in ('0.jpg','1.jpg')]
+    texts=core.ocr_candidate_batch(crops,root,stop,exe,langs)
     assert len(texts)==2 and 'salmo salar' in texts[0].lower() and 'нитрификация' in texts[1].lower(),texts
     print('OCR, OCR batch and timestamp-aware glossary OK')
