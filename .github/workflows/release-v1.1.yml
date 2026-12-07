@@ -1,0 +1,49 @@
+name: Publish verified LECTURE v1.1
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.1.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: lecture-release-v1.1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERIFIED_SHA: 634afb3945e56f41f04264e41d17435deb8251fe
+      PORTABLE_RUN: '47805170874'
+      TEST_RUN: '47805171013'
+    steps:
+      - name: Verify successful build and regression runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for id in "$PORTABLE_RUN" "$TEST_RUN"; do
+            test "$(gh run view "$id" --json conclusion --jq .conclusion)" = success
+            test "$(gh run view "$id" --json headSha --jq .headSha)" = "$VERIFIED_SHA"
+          done
+      - name: Retrieve verified artifact
+        run: |
+          gh run download "$PORTABLE_RUN" -n LECTURE-Windows-x64 -D release
+          test -s release/LECTURE-Windows-x64.zip
+          unzip -tq release/LECTURE-Windows-x64.zip
+          (cd release && sha256sum LECTURE-Windows-x64.zip > SHA256SUMS.txt)
+      - name: Publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v1.1 >/dev/null 2>&1; then
+            echo 'Release v1.1 already exists; refusing to overwrite.'
+            exit 1
+          fi
+          gh release create v1.1 release/LECTURE-Windows-x64.zip release/SHA256SUMS.txt \
+            --target "$VERIFIED_SHA" --title 'LECTURE. 1.1' --latest \
+            --notes 'Первый переносимый релиз Windows x64. Распакуйте весь архив и запустите LECTURE.exe. Python, FFmpeg, OCR RU/EN и научный словарь включены. При первом распознавании требуется загрузка модели Whisper. Проверены GUI, кириллица в путях, извлечение слайдов и аудио, OCR и сквозное распознавание. Сборка не подписана цифровой подписью.'
