@@ -16,7 +16,7 @@ try:
     with tempfile.TemporaryDirectory() as tmp:
         file=Path(tmp)/'лекция с пробелом.mp4';file.write_bytes(b'x'*1024)
         assert ui.drop_video(SimpleNamespace(data='{'+str(file)+'}'))=='copy'
-        assert Path(ui.video.get())==file
+        assert Path(ui.video.get()).samefile(file), (ui.video.get(), str(file))
         assert ui.fileinfo.get().endswith('МБ')
         second=Path(tmp)/'лекция 2.mp4';second.write_bytes(b'y')
         assert ui.drop_video(SimpleNamespace(data='{'+str(file)+'} {'+str(second)+'}'))=='copy'
