@@ -6,7 +6,7 @@
 
 **Локальный инструмент для преобразования видеолекций в учебные материалы.**
 
-![Version](https://img.shields.io/badge/version-1.3-555555)
+![Version](https://img.shields.io/badge/version-1.4-555555)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-555555)
 ![Python](https://img.shields.io/badge/Python-3.11%20%2F%203.12-555555)
 ![Whisper](https://img.shields.io/badge/Whisper-local-555555)
