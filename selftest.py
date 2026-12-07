@@ -99,6 +99,41 @@ class Tests(unittest.TestCase):
             W(start=2.,end=3.,word=' в'),W(start=3.,end=4.,word=' воде.')])
         self.assertEqual(core.segment_rows(seg,598,0,600,1200),[[598.,600.,'Рыбы живут']])
         self.assertEqual(core.segment_rows(seg,598,600,1200,1200),[[600.,602.,'в воде.']])
+    def test_auto_glossary_switches_with_slides(self):
+        catalog=glossary.load_glossary()
+        slides=[(0,'Salmo salar Oncorhynchus mykiss'),(600,'нитрификация нитрит аммонификация')]
+        first=glossary.terms_for_window(catalog,('Мой термин',),'',slides,0,600)
+        second=glossary.terms_for_window(catalog,('Мой термин',),'',slides,600,1200)
+        self.assertEqual(first[0],'Мой термин')
+        self.assertIn('Salmo salar',first)
+        self.assertNotIn('нитрификация',first)
+        self.assertIn('нитрификация',second)
+        self.assertNotIn('Salmo salar',second)
+    def test_auto_glossary_no_ocr_fallback(self):
+        out,s,e=self.run_job()
+        with patch.object(core,'ocr_engine',return_value=(None,None)):
+            self.assertEqual(core.automatic_glossary(out,core.Options(),threading.Event(),lambda *_:None,lambda _:None),[])
+        opt=core.Options(auto_glossary=True,title='Нитрификация в УЗВ',terms=('Личный термин',))
+        plan=core.glossary_plan(out,opt,1200,threading.Event(),lambda _:None)
+        self.assertEqual(len(plan),2);self.assertIn('нитрификация',plan[0]);self.assertEqual(plan[0][0],'Личный термин')
+        with patch.object(core,'load_glossary',side_effect=AssertionError('cached plan')):
+            self.assertEqual(core.glossary_plan(out,opt,1200,threading.Event(),lambda _:None),plan)
+    def test_auto_glossary_ocr_resume(self):
+        out,s,e=self.run_job()
+        stop=threading.Event();calls=[]
+        def ocr(exe,langs,path,stop):
+            calls.append(path.name)
+            if len(calls)==2:raise core.Cancelled()
+            return 'Salmo salar'
+        with patch.object(core,'ocr_engine',return_value=('mock','rus+eng')),patch.object(core,'slide_ocr',side_effect=ocr):
+            with self.assertRaises(core.Cancelled):core.automatic_glossary(out,core.Options(),stop,lambda *_:None,lambda _:None)
+        first=calls[0]
+        with patch.object(core,'ocr_engine',return_value=('mock','rus+eng')),patch.object(core,'slide_ocr',return_value='нитрификация') as mock:
+            result=core.automatic_glossary(out,core.Options(),stop,lambda *_:None,lambda _:None)
+        self.assertEqual(mock.call_count,2);self.assertEqual(result[0]['file'],first);self.assertEqual(result[0]['text'],'Salmo salar')
+        self.assertEqual(result[1]['text'],'нитрификация')
+        with patch.object(core,'slide_ocr',side_effect=AssertionError('cached OCR')):
+            self.assertEqual(core.automatic_glossary(out,core.Options(),stop,lambda *_:None,lambda _:None),result)
     def test_glossary_catalogue(self):
         data=glossary.load_glossary()
         self.assertGreaterEqual(len(data),11)
