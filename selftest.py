@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from PIL import Image
 import core
+import glossary
 
 class Tests(unittest.TestCase):
     @classmethod
@@ -98,6 +99,36 @@ class Tests(unittest.TestCase):
             W(start=2.,end=3.,word=' в'),W(start=3.,end=4.,word=' воде.')])
         self.assertEqual(core.segment_rows(seg,598,0,600,1200),[[598.,600.,'Рыбы живут']])
         self.assertEqual(core.segment_rows(seg,598,600,1200,1200),[[600.,602.,'в воде.']])
+    def test_glossary_catalogue(self):
+        data=glossary.load_glossary()
+        self.assertGreaterEqual(len(data),11)
+        self.assertGreaterEqual(len({x.casefold() for terms in data.values() for x in terms}),1500)
+        self.assertIn('Salmo salar',data['Систематика рыб и латинские названия'])
+        self.assertIn('УЗВ',data['Рыбоводство и аквакультура'])
+    def test_glossary_selection_and_dedup(self):
+        terms=glossary.select_terms('Систематика рыб и латинские названия','Salmo salar, salmo salar; Мой термин','Oncorhynchus mykiss')
+        self.assertEqual(terms[:3],('Salmo salar','Мой термин','Oncorhynchus mykiss'))
+        self.assertEqual(glossary.select_terms(glossary.OFF),())
+        self.assertEqual(glossary.select_terms(glossary.OFF,'Мой термин'),('Мой термин',))
+        self.assertLessEqual(sum(len(x)+2 for x in terms),glossary.MAX_CANDIDATES_CHARS)
+    def test_glossary_token_limits_and_forwarding(self):
+        class Tokenizer:
+            def encode(self,s,**kwargs):return types.SimpleNamespace(ids=list(s))
+        class Model:
+            hf_tokenizer=Tokenizer()
+            def transcribe(self,samples,**kwargs):
+                calls.append(kwargs)
+                return iter([types.SimpleNamespace(text='Рыбы')]),None
+        calls=[];model=Model()
+        hints=glossary.whisper_hints(model,['Salmo salar']+['term'+str(i) for i in range(100)],'Лекция по биологии рыб '+('слово '*30))
+        self.assertTrue(hints['hotwords'].startswith('Salmo salar'))
+        self.assertLessEqual(len(' '+hints['hotwords']),96)
+        self.assertLessEqual(len(' '+hints['initial_prompt']),32)
+        list(core.recognize_segments(model,core.np.ones(16000,dtype=core.np.float32),'ru',threading.Event(),lambda _:None,hints))
+        self.assertEqual(calls[0]['hotwords'],hints['hotwords'])
+        self.assertEqual(calls[0]['initial_prompt'],hints['initial_prompt'])
+    def test_glossary_custom_input_limit(self):
+        with self.assertRaises(ValueError):glossary.custom_terms('x'*(glossary.MAX_CUSTOM_CHARS+1))
     def test_transcript_resume_and_fallback(self):
         calls=[];fail=[True]
         class Model:
