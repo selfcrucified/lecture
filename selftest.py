@@ -34,6 +34,16 @@ class Tests(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
         return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False,auto_detect=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    def test_auto_detector_returns_no_slides_for_webcam_only_video(self):
+        video=self.base/'webcam_only.mp4'
+        subprocess.run([core.ffmpeg(),'-hide_banner','-loglevel','error','-y','-f','lavfi','-i',"color=c=0x465565:s=640x360:r=5:d=5,drawbox=x='100+20*t':y=90:w=140:h=180:color=0xC69A7B:t=fill",'-an','-c:v','libx264','-threads','2',str(video)],check=True)
+        out=self.base/self._testMethodName;out.mkdir()
+        stop=threading.Event();meta=core.source_info(video,stop)
+        rows=core.extract_slides(video,out,core.Options(auto_detect=True,transcript=False,audio=False),meta['duration'],stop,lambda *_:None,lambda _:None,meta)
+        self.assertEqual(rows,[])
+        self.assertTrue(core.valid(out/'slides.pdf'))
+        self.assertIn(b'/Count 0',(out/'slides.pdf').read_bytes())
+        with (out/'slides.csv').open(encoding='utf-8-sig') as f:self.assertEqual(len(list(csv.reader(f,delimiter=';'))),1)
     def test_motion_aware_extractor_and_manual_mode(self):
         np=__import__('numpy')
         for side in ('left','right'):
