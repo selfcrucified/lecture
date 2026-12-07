@@ -259,6 +259,31 @@ def whisper_samples(wav):
     samples *= np.float32(1.0/32768)
     return samples
 
+def recognize_segments(model,samples,language,stop,log):
+    options=dict(language=language,beam_size=5,condition_on_previous_text=False)
+    segments,_=model.transcribe(samples,vad_filter=True,**options)
+    found=False
+    for seg in segments:
+        check(stop)
+        if seg.text.strip():
+            found=True
+            yield seg
+    if found:return
+    # Retry only non-silent blocks. A VAD false negative must not silently
+    # discard the whole recording. Whisper's own no-speech filter stays on.
+    active=False
+    for i in range(0,len(samples),4000):
+        check(stop)
+        block=samples[i:i+4000]
+        if len(block) and float(np.dot(block,block))/len(block) >= 0.003**2:
+            active=True;break
+    if not active:return
+    log('Фильтр VAD не нашёл речь в звуковом блоке; повтор без VAD.')
+    segments,_=model.transcribe(samples,vad_filter=False,**options)
+    for seg in segments:
+        check(stop)
+        if seg.text.strip():yield seg
+
 def transcribe(audio,out,opt,duration,stop,progress,log):
     total=audio_duration(audio,stop);chunks=out/'transcript_chunks';chunks.mkdir(exist_ok=True);n=math.ceil(total/CHUNK)
     def chunk_path(i):return chunks/f'{i:06d}.json'
@@ -279,7 +304,7 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
         check(stop);progress(None,'Загрузка модели Whisper (первый запуск требует интернет)');log(f'Whisper: {opt.model} / {device}')
         return WhisperModel(opt.model,device=device,compute_type='float16' if device=='cuda' else 'int8',cpu_threads=max(1,min(8,(os.cpu_count() or 4)-1)))
     def recognize(wav,i,start,end):
-        segments,info=model.transcribe(whisper_samples(wav),language=opt.language,beam_size=5,vad_filter=True,condition_on_previous_text=False)
+        segments=recognize_segments(model,whisper_samples(wav),opt.language,stop,log)
         result=[];lo=i*CHUNK;hi=min(total,(i+1)*CHUNK)
         for seg in segments:
             check(stop);a=start+float(seg.start);b=start+float(seg.end);mid=(a+b)/2;text=seg.text.strip()
