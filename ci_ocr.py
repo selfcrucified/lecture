@@ -1,0 +1,31 @@
+"""Real offline Russian/English Tesseract integration check."""
+from pathlib import Path
+import tempfile
+import threading
+from PIL import Image, ImageDraw, ImageFont
+import core
+import glossary
+
+with tempfile.TemporaryDirectory(prefix='lecture-ocr-') as tmp:
+    root=Path(tmp)
+    folder=root/'slides';folder.mkdir()
+    font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',54)
+    texts=['Salmo salar\nOncorhynchus mykiss','Нитрификация\nАммонификация']
+    for i,text in enumerate(texts):
+        im=Image.new('RGB',(1400,450),'white')
+        ImageDraw.Draw(im).multiline_text((50,65),text,fill='black',font=font,spacing=25)
+        im.save(folder/f'{i}.jpg',quality=95)
+    (root/'slides.csv').write_text('slide;time;seconds;file\n1;00:00:00;0;0.jpg\n2;00:10:05;605;1.jpg\n',encoding='utf-8')
+    stop=threading.Event()
+    exe,langs=core.ocr_engine(stop)
+    assert exe and 'rus' in langs and 'eng' in langs,(exe,langs)
+    opt=core.Options(auto_glossary=True)
+    result=core.automatic_glossary(root,opt,stop,lambda *_:None,print)
+    print('OCR:',result)
+    assert 'salmo salar' in result[0]['text'].lower(),result
+    assert 'нитрификация' in result[1]['text'].lower(),result
+    plan=core.glossary_plan(root,opt,1200,stop,print)
+    assert 'Salmo salar' in plan[0],plan
+    assert 'нитрификация' in plan[1],plan
+    assert 'нитрификация' not in plan[0],plan
+    print('OCR and timestamp-aware glossary OK')
