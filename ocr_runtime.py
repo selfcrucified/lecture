@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 DATA=Path(__file__).resolve().parent/'.ocr'/'tessdata'
@@ -12,9 +13,17 @@ LANGS=('rus','eng')
 BASE='https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/'
 PACKAGE='tesserocr==2.13.0'
 
+@contextmanager
 def api():
     from tesserocr import PyTessBaseAPI, PSM
-    return PyTessBaseAPI(path=str(DATA),lang='rus+eng',psm=PSM.SPARSE_TEXT)
+    # Tesseract's native Windows path handling may reject non-ASCII absolute
+    # paths. The isolated OCR process can safely use an ASCII relative path.
+    previous=Path.cwd()
+    try:
+        os.chdir(DATA)
+        with PyTessBaseAPI(path='./',lang='rus+eng',psm=PSM.SPARSE_TEXT) as engine:
+            yield engine
+    finally:os.chdir(previous)
 
 def check():
     if not all((DATA/(l+'.traineddata')).is_file() for l in LANGS):
@@ -53,6 +62,7 @@ def setup():
 
 def recognize(path):
     from PIL import Image
+    path=Path(path).resolve(strict=True)
     with api() as engine, Image.open(path) as im:
         engine.SetImage(im.convert('RGB'))
         text=engine.GetUTF8Text()
