@@ -1,5 +1,6 @@
 from __future__ import annotations
 import os, queue, subprocess, sys, threading, traceback, time
+from dataclasses import replace
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -8,6 +9,7 @@ try:from tkinterdnd2 import TkinterDnD, DND_FILES
 except ImportError:TkinterDnD=None;DND_FILES=None
 from core import Options, process, preview, source_info, quick_test, VERSION, ocr_engine
 from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_terms, MAX_CUSTOM_CHARS
+from batch import run_batch
 
 BG='#151515'; FG='#ededed'; MUTED='#a0a0a0'; PANEL='#232323'; BLUE='#db454c'
 
@@ -16,7 +18,7 @@ class App:
         self.root=root; root.title('LECTURE.  /  '+VERSION); root.geometry('820x690'); root.minsize(690,570); root.configure(bg=BG)
         self.events=queue.Queue(); self.worker=None; self.stop=threading.Event(); self.last_out=None; self.crop=(0.,0.,1.,1.); self.closing=False
         self.video=tk.StringVar(value=sys.argv[1] if len(sys.argv)>1 else ''); self.dest=tk.StringVar(); self.croptext=tk.StringVar(value='Весь кадр'); self.model=tk.StringVar(value='small'); self.local=tk.StringVar(); self.language=tk.StringVar(value='Русский'); self.device=tk.StringVar(value='CPU (без видеокарты)'); self.sensitivity=tk.StringVar(value='Обычная'); self.interval=tk.StringVar(value='1'); self.stable=tk.StringVar(value='2'); self.res=tk.StringVar(value='1920'); self.slides=tk.BooleanVar(value=True); self.audio=tk.BooleanVar(value=True); self.srt=tk.BooleanVar(value=True); self.status=tk.StringVar(value='Выбери видеозапись лекции.'); self.percent=tk.StringVar(value='0%')
-        self.ocr_status=tk.StringVar(value='OCR: проверка…'); self.fileinfo=tk.StringVar(value='Файл не выбран'); self.elapsed=tk.StringVar(value=''); self.started=None; self.settings_widgets=[]
+        self.ocr_status=tk.StringVar(value='OCR: проверка…'); self.fileinfo=tk.StringVar(value='Файл не выбран'); self.elapsed=tk.StringVar(value=''); self.started=None; self.settings_widgets=[]; self.batch_files=[]
         self.glossary_profile=tk.StringVar(value=AUTO); self.custom_glossary=''; self.lecture_context=''
         try:self.glossary_data=load_glossary()
         except (OSError,ValueError):self.glossary_data={};self.glossary_profile.set(OFF)
@@ -39,8 +41,9 @@ class App:
             return field
         def combo(var,values,r):
             register(ttk.Combobox(form,textvariable=var,values=values,state='readonly')).grid(row=r,column=1,columnspan=2,sticky='ew',pady=4)
-        label('Видеозапись',0);self.video_field=entry(self.video,0,'Выбрать…',self.choose_video)
-        ttk.Label(form,textvariable=self.fileinfo,foreground=MUTED).grid(row=1,column=1,columnspan=2,sticky='w',pady=(0,6))
+        label('Видеозапись',0);self.video_field=entry(self.video,0,'Выбрать…',self.choose_video); self.video_field.configure(state='readonly');self.settings_widgets[-2]=(self.video_field,'readonly')
+        ttk.Label(form,textvariable=self.fileinfo,foreground=MUTED).grid(row=1,column=1,sticky='w',pady=(0,6))
+        register(ttk.Button(form,text='Очередь…',command=self.queue_dialog)).grid(row=1,column=2,sticky='ew',padx=(8,0),pady=(0,4))
         label('Папка результата',2);entry(self.dest,2,'Выбрать…',self.choose_dest)
         label('Сохранить',3);checks=ttk.Frame(form);checks.grid(row=3,column=1,columnspan=2,sticky='w')
         for var,txt in [(self.slides,'Слайды + PDF'),(self.audio,'MP3'),(self.srt,'SRT + TXT')]:
@@ -119,19 +122,70 @@ class App:
             seconds=int(time.monotonic()-self.started);h,rest=divmod(seconds,3600);m,s=divmod(rest,60)
             self.elapsed.set(f'Прошло {h:02d}:{m:02d}:{s:02d}')
     def set_video(self,p):
-        self.video.set(p); self.dest.set(str(Path(p).parent/'LECTURE_output')); self.crop=(0.,0.,1.,1.); self.croptext.set('Весь кадр')
+        self.batch_files=[]; self.video.set(str(p)); self.dest.set(str(Path(p).parent/'LECTURE_output')); self.crop=(0.,0.,1.,1.); self.croptext.set('Весь кадр')
         try:self.fileinfo.set(f'{Path(p).stat().st_size/1024**2:.1f} МБ')
         except OSError:self.fileinfo.set('Файл недоступен')
     def drop_video(self,event):
         if self.worker and self.worker.is_alive():return 'refuse_drop'
         try:paths=self.root.tk.splitlist(event.data)
         except tk.TclError:return 'refuse_drop'
-        if paths and Path(paths[0]).is_file():
-            self.set_video(paths[0]);return 'copy'
+        valid=[p for p in paths if Path(p).is_file()]
+        if valid:
+            self.set_batch(valid);return 'copy'
         return 'refuse_drop'
     def choose_video(self):
-        p=filedialog.askopenfilename(filetypes=[('Видео','*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.wmv *.ts *.flv'),('Все файлы','*.*')]);
-        if p:self.set_video(p)
+        paths=self.pick_videos()
+        if paths:self.set_batch(paths)
+    def pick_videos(self,parent=None):
+        return filedialog.askopenfilenames(parent=parent or self.root,filetypes=[('Видео','*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.wmv *.ts *.flv'),('Все файлы','*.*')])
+    def set_batch(self,paths):
+        files=list(dict.fromkeys(str(Path(p).resolve()) for p in paths))
+        if not files:return
+        self.set_video(files[0])
+        if len(files)>1:
+            self.batch_files=files
+            self.fileinfo.set(f'Очередь: {len(files)} файлов · первый показан выше')
+    def queue_dialog(self):
+        if self.worker and self.worker.is_alive():return
+        top=tk.Toplevel(self.root);top.title('Очередь лекций');top.configure(bg=BG);top.transient(self.root);top.grab_set();top.geometry('760x430');top.minsize(520,340)
+        panel=ttk.Frame(top,padding=16);panel.pack(fill='both',expand=True);panel.columnconfigure(0,weight=1);panel.rowconfigure(2,weight=1)
+        ttk.Label(panel,text='Очередь лекций',font=('Segoe UI',16,'bold')).grid(row=0,column=0,columnspan=2,sticky='w')
+        ttk.Label(panel,text='Файлы выполняются по порядку. Настройки и папка результата общие.',foreground=MUTED,wraplength=600).grid(row=1,column=0,columnspan=2,sticky='w',pady=(4,12))
+        files=list(self.batch_files or ([self.video.get()] if self.video.get() else []))
+        items=tk.Listbox(panel,selectmode='extended',bg=PANEL,fg=FG,selectbackground=BLUE,selectforeground='white',relief='flat',exportselection=False)
+        items.grid(row=2,column=0,sticky='nsew');scroll=ttk.Scrollbar(panel,command=items.yview);scroll.grid(row=2,column=1,sticky='ns');items.configure(yscrollcommand=scroll.set)
+        def refresh(indices=()):
+            items.delete(0,'end')
+            for i,p in enumerate(files,1):items.insert('end',f'{i:02d}  {Path(p).name}  —  {Path(p).parent}')
+            for i in indices:items.selection_set(i)
+        def add():
+            for p in self.pick_videos(top):
+                p=str(Path(p).resolve())
+                if p not in files:files.append(p)
+            refresh()
+        def remove():
+            for i in reversed(items.curselection()):files.pop(i)
+            refresh()
+        def move(delta):
+            chosen=list(items.curselection())
+            if not chosen or min(chosen)+delta<0 or max(chosen)+delta>=len(files):return
+            for i in chosen if delta<0 else reversed(chosen):files[i],files[i+delta]=files[i+delta],files[i]
+            refresh([i+delta for i in chosen])
+        def apply():
+            if files:
+                # Preserve shared destination and crop for an edited queue.
+                dest=self.dest.get();crop=self.crop;croptext=self.croptext.get()
+                self.set_batch(files)
+                if dest:self.dest.set(dest)
+                self.crop=crop;self.croptext.set(croptext)
+            else:
+                self.batch_files=[];self.video.set('');self.fileinfo.set('Файл не выбран')
+            top.destroy()
+        buttons=ttk.Frame(panel);buttons.grid(row=3,column=0,columnspan=2,sticky='ew',pady=(12,0))
+        for label,cmd in [('Добавить…',add),('Удалить',remove),('↑',lambda:move(-1)),('↓',lambda:move(1))]:
+            ttk.Button(buttons,text=label,command=cmd).pack(side='left',padx=(0,5))
+        ttk.Button(buttons,text='Применить',style='Accent.TButton',command=apply).pack(side='right')
+        refresh()
     def pick_folder(self,var):
         p=filedialog.askdirectory();
         if p: var.set(p)
@@ -208,17 +262,26 @@ class App:
     def start(self,test=False):
         if self.worker and self.worker.is_alive():return
         p=Path(self.video.get().strip()); dest=self.dest.get().strip(); local=self.local.get().strip()
-        if not p.is_file():messagebox.showerror('Видео','Выбери существующий видеофайл.');return
+        files=[p] if test or not self.batch_files else [Path(x) for x in self.batch_files]
+        if not self.video.get().strip() or (len(files)==1 and not p.is_file()):messagebox.showerror('Видео','Выбери существующий видеофайл.');return
         if not dest:dest=str(p.parent/'LECTURE_output'); self.dest.set(dest)
         if not any([self.slides.get(),self.audio.get(),self.srt.get()]):messagebox.showerror('Результаты','Выбери хотя бы один тип результата.');return
         if self.srt.get() and local and not Path(local).is_dir():messagebox.showerror('Модель','Папка локальной модели не найдена.');return
         try:terms=select_terms(self.glossary_profile.get(),self.custom_glossary,p.stem) if self.srt.get() else ()
         except (OSError,ValueError) as exc:messagebox.showerror('Словарь',str(exc));return
         opt=Options(interval=float(self.interval.get()),stable=float(self.stable.get()),sensitivity={'Низкая (меньше кадров)':.065,'Обычная':.025,'Высокая (мелкие изменения)':.009}[self.sensitivity.get()],crop=self.crop,slides=self.slides.get(),audio=self.audio.get(),transcript=self.srt.get(),model=local or self.model.get(),language={'Русский':'ru','Авто':None,'Английский':'en'}[self.language.get()],device='cuda' if self.device.get().startswith('NVIDIA') else 'cpu',max_width=0 if self.res.get()=='Оригинал' else int(self.res.get()),terms=terms,context=self.lecture_context if self.srt.get() else '',auto_glossary=self.srt.get() and self.glossary_profile.get()==AUTO,title=p.stem if self.srt.get() and self.glossary_profile.get()==AUTO else '')
+        try:
+            jobs=[(path,replace(opt,terms=select_terms(self.glossary_profile.get(),self.custom_glossary,path.stem) if opt.transcript else (),title=path.stem if opt.auto_glossary else '')) for path in files]
+        except (OSError,ValueError) as exc:messagebox.showerror('Словарь',str(exc));return
+        if len(jobs)>1 and self.crop!=(0.,0.,1.,1.) and not messagebox.askyesno('Очередь','Выбранная область слайда применяется ко всем видео. Продолжить?'):return
         self.lock_settings(True);self.started=time.monotonic();self.update_elapsed()
         self.stop.clear(); self.last_out=None; self.startbtn.configure(state='disabled'); self.testbtn.configure(state='disabled'); self.cancelbtn.configure(state='normal'); self.openbtn.configure(state='disabled'); self.log.configure(state='normal');self.log.delete('1.0','end');self.log.configure(state='disabled');self.bar.stop();self.bar.configure(mode='determinate',value=0); self.percent.set('0%');self.status.set('Подготовка…')
         def job():
-            try: res=(quick_test if test else process)(p,dest,opt,self.stop,lambda f,m:self.events.put(('progress',f,m)),lambda s:self.events.put(('log',s))); self.events.put(('done',*res))
+            try:
+                progress=lambda f,m:self.events.put(('progress',f,m));log=lambda s:self.events.put(('log',s))
+                if len(jobs)>1:res=run_batch(jobs,dest,self.stop,progress,log)
+                else:res=(quick_test if test else process)(jobs[0][0],dest,jobs[0][1],self.stop,progress,log)
+                self.events.put(('done',*res))
             except Exception: self.events.put(('error',traceback.format_exc()))
         self.worker=threading.Thread(target=job,daemon=True);self.worker.start()
     def append(self,s):
