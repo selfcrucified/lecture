@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -r requirements.txt
-      - run: python -m compileall -q app.py core.py batch.py glossary.py ocr_runtime.py selftest.py ci_whisper.py ci_ocr.py
+      - run: python -m compileall -q app.py core.py ai_export.py batch.py glossary.py ocr_runtime.py selftest.py ci_whisper.py ci_ocr.py
       - run: python selftest.py
       - if: runner.os == 'Windows'
         run: python ci_ui.py
