@@ -17,6 +17,10 @@ jobs:
             case: long
           - os: ubuntu-latest
             case: ru
+          - os: ubuntu-latest
+            case: ru-small
+          - os: windows-latest
+            case: degraded
           - os: windows-latest
             case: video
           - os: ubuntu-latest
@@ -32,7 +36,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt psutil
       - name: English speech fixture
-        if: matrix.case == 'long'
+        if: matrix.case == 'long' || matrix.case == 'degraded'
         shell: powershell
         run: |
           Add-Type -AssemblyName System.Speech
@@ -42,7 +46,7 @@ jobs:
             $s.Speak('This is a university lecture about fish and biology. Fish live in water and breathe through their gills. This is a test of speech recognition.')
           } finally { $s.Dispose() }
       - name: Russian speech fixture
-        if: matrix.case == 'ru'
+        if: matrix.case == 'ru' || matrix.case == 'ru-small'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y espeak-ng
