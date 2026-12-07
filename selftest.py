@@ -2,7 +2,8 @@
 import csv, json, os, struct, subprocess, sys, tempfile, threading, time, types, unittest, wave
 from pathlib import Path
 from unittest.mock import patch
-from PIL import Image
+from PIL import Image,ImageDraw,ImageFont
+import visual_detector
 import core
 import glossary
 import batch
@@ -15,12 +16,49 @@ class Tests(unittest.TestCase):
         cls.tmp=tempfile.TemporaryDirectory(prefix='lecture-tests-');cls.base=Path(cls.tmp.name)
         cls.video=cls.base/'тест лекция.mp4';cls.noaudio=cls.base/'без звука.mp4'
         ff=core.ffmpeg()
-        subprocess.run([ff,'-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=white:s=640x360:r=5:d=5','-f','lavfi','-i','color=blue:s=640x360:r=5:d=5','-f','lavfi','-i','color=red:s=640x360:r=5:d=5','-f','lavfi','-i','sine=frequency=440:duration=15','-filter_complex','[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]','-map','[v]','-map','3:a','-c:v','libx264','-threads','2','-c:a','aac',str(cls.video)],check=True)
+        font_path=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arial.ttf' if os.name=='nt' else Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+        font=ImageFont.truetype(str(font_path),22) if font_path.is_file() else ImageFont.load_default()
+        slides=[]
+        for i,bg in enumerate(('#f4f4f0','#e8edf8','#f5e8dc')):
+            image=Image.new('RGB',(640,360),bg);draw=ImageDraw.Draw(image)
+            draw.text((38,28),f'LECTURE SLIDE {i+1}',font=font,fill='#17243a')
+            for j,y in enumerate((105,150,195,240,285)):
+                draw.text((55,y),f'{j+1}. Scientific lecture content and terminology',font=font,fill='#17243a')
+            path=cls.base/f'slide-{i}.jpg';image.save(path,quality=95);slides.append(path)
+        args=[ff,'-hide_banner','-loglevel','error','-y']
+        for path in slides:args+=['-loop','1','-framerate','5','-t','5','-i',str(path)]
+        args+=['-f','lavfi','-i','sine=frequency=440:duration=15','-filter_complex','[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]','-map','[v]','-map','3:a','-c:v','libx264','-threads','2','-c:a','aac',str(cls.video)]
+        subprocess.run(args,check=True)
         subprocess.run([ff,'-hide_banner','-loglevel','error','-y','-i',str(cls.video),'-an','-c:v','copy',str(cls.noaudio)],check=True)
     @classmethod
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
         return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    def test_visual_detector_layouts_and_no_slides(self):
+        def make_panel(x,y,w,h,bg=(245,245,240)):
+            frame=Image.new('RGB',(640,360),(45,48,55));draw=ImageDraw.Draw(frame)
+            draw.rectangle((x,y,x+w-1,y+h-1),fill=bg)
+            font_path=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arial.ttf' if os.name=='nt' else Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+            font=ImageFont.truetype(str(font_path),18) if font_path.is_file() else ImageFont.load_default()
+            draw.text((x+18,y+14),'LECTURE: SCIENTIFIC TOPIC',font=font,fill=(20,25,35))
+            for i in range(5):draw.text((x+24,y+55+i*32),f'{i+1}. Biology terminology and research',font=font,fill=(20,25,35))
+            return __import__('numpy').array(frame)
+        cases=[('left',make_panel(0,0,380,360)),('right',make_panel(260,0,380,360)),('small-window',make_panel(170,60,300,230)),('full-screen',make_panel(0,0,640,360))]
+        for name,frame in cases:
+            with self.subTest(layout=name):
+                result=visual_detector.detect_presentation(frame)
+                self.assertIsNotNone(result,name)
+                image,roi,confidence,features=result
+                self.assertGreater(confidence,.35)
+                self.assertGreater(image.shape[0],70)
+                self.assertGreater(image.shape[1],90)
+        webcam=Image.new('RGB',(640,360),(70,85,95));draw=ImageDraw.Draw(webcam)
+        draw.ellipse((230,35,410,215),fill=(190,145,115));draw.ellipse((275,95,295,110),fill=(20,20,20));draw.ellipse((340,95,360,110),fill=(20,20,20));draw.arc((285,115,355,175),0,180,fill=(30,20,20),width=5)
+        self.assertIsNone(visual_detector.detect_presentation(__import__('numpy').array(webcam)))
+    def test_manual_crop_is_authoritative(self):
+        frame=__import__('numpy').zeros((360,640,3),dtype='uint8')
+        image,roi,confidence,source=visual_detector.extract_region(frame,(.1,.2,.8,.9))
+        self.assertEqual(source,'manual');self.assertEqual(roi,(.1,.2,.8,.9));self.assertEqual(image.shape[:2],(252,448))
     def test_ai_export_exact_materials(self):
         root=self.base/'export_fixture';root.mkdir()
         folder=root/'lecture_1';folder.mkdir();(folder/'slides').mkdir()
