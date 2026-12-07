@@ -19,7 +19,7 @@ class Tests(unittest.TestCase):
         font_path=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arial.ttf' if os.name=='nt' else Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
         font=ImageFont.truetype(str(font_path),22) if font_path.is_file() else ImageFont.load_default()
         slides=[]
-        for i,bg in enumerate(('#f4f4f0','#e8edf8','#f5e8dc')):
+        for i,bg in enumerate(('#f4f4f0','#c4d6f0','#d98989')):
             image=Image.new('RGB',(640,360),bg);draw=ImageDraw.Draw(image)
             draw.text((38,28),f'LECTURE SLIDE {i+1}',font=font,fill='#17243a')
             for j,y in enumerate((105,150,195,240,285)):
