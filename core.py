@@ -282,7 +282,7 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
             log(f'Презентационная область не найдена: {stamp(block_start)}–{stamp(block_end)}.')
         regions.append(item)
         save_json(state_path,{'version':1,'window':REGION_WINDOW,'sample_interval':REGION_SAMPLE,'regions':regions,'complete':False})
-        progress(min(.99,block_end/duration) if duration else None,f'Поиск презентации · {stamp(block_end)}')
+        progress(min(.25,.25*block_end/duration) if duration else None,f'Поиск презентации · {stamp(block_end)}')
         block_start=block_end;frames=[]
     with watched(cmd,stop,timeout=180) as (p,tick,verify,err):
         while True:
@@ -364,7 +364,7 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
                             commit(candidate);candidate=None;checkpoint(t+opt.interval);last_checkpoint=t
                     if i%3==0:
                         msg=f'Поиск слайдов · {stamp(t)} · найдено {len(rows)}'
-                        progress(min(.99,t/duration) if duration else None,msg)
+                        progress(min(.99,(.25+.74*t/duration) if opt.auto_detect else t/duration) if duration else None,msg)
                     if candidate is None and t-last_checkpoint>=60:
                         checkpoint(t+opt.interval);last_checkpoint=t
                     i+=1
