@@ -56,15 +56,31 @@ class Tests(unittest.TestCase):
                 with core.watched([sys.executable,'-c','import time;time.sleep(30)'],stop) as (p,tick,verify,err):p.stdout.read(1);verify()
             self.assertLess(time.monotonic()-t,5)
         finally:timer.cancel()
+    def test_whisper_pcm_samples(self):
+        p=self.base/'pcm.wav'
+        with wave.open(str(p),'wb') as wf:
+            wf.setparams((1,2,16000,0,'NONE','not compressed'))
+            wf.writeframes(struct.pack('<hhh',-32768,0,32767))
+        samples=core.whisper_samples(p)
+        self.assertEqual(samples.dtype,core.np.float32)
+        self.assertEqual(samples.tolist(),[-1.,0.,32767/32768])
+    def test_whisper_pcm_rejects_wrong_format(self):
+        p=self.base/'wrong-pcm.wav'
+        with wave.open(str(p),'wb') as wf:
+            wf.setparams((2,2,44100,0,'NONE','not compressed'))
+            wf.writeframes(b'\x00'*8)
+        with self.assertRaises(ValueError):core.whisper_samples(p)
     def test_transcript_resume_and_fallback(self):
         calls=[];fail=[True]
         class Model:
             def __init__(self,*args,device='cpu',**kwargs):
                 if device=='cuda':raise RuntimeError('simulated CUDA error')
             def transcribe(self,wav,**kwargs):
-                calls.append(wav)
+                calls.append(len(wav))
+                assert isinstance(wav,core.np.ndarray) and wav.dtype==core.np.float32 and wav.ndim==1
+                assert core.np.max(core.np.abs(wav))<=1.0
                 if fail[0] and len(calls)==2:raise RuntimeError('simulated model failure')
-                with wave.open(wav) as wf:d=wf.getnframes()/wf.getframerate()
+                d=len(wav)/16000
                 return iter([types.SimpleNamespace(start=.5,end=min(3.5,d),text='Тест')] if d>.5 else []),types.SimpleNamespace(language='ru')
         fake=types.SimpleNamespace(WhisperModel=Model);opt=core.Options(slides=False,transcript=True,device='cuda')
         with patch.dict(sys.modules,{'faster_whisper':fake}),patch.object(core,'CHUNK',5),patch.object(core,'OVERLAP',0):

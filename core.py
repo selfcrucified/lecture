@@ -246,6 +246,19 @@ def audio_duration(audio,stop):
     if d<=0:raise RuntimeError('Не удалось определить длительность MP3.')
     return d
 
+def whisper_samples(wav):
+    """Read the mono 16 kHz PCM produced by FFmpeg without PyAV."""
+    with wave.open(str(wav), 'rb') as wf:
+        if (wf.getnchannels(), wf.getsampwidth(), wf.getframerate(), wf.getcomptype()) != (1, 2, 16000, 'NONE'):
+            raise ValueError('Ожидался WAV: mono, PCM 16 bit, 16000 Hz.')
+        frames=wf.getnframes()
+        raw=wf.readframes(frames)
+        if len(raw)!=frames*2:
+            raise ValueError('Аудиоблок WAV повреждён или обрезан.')
+    samples=np.frombuffer(raw,dtype='<i2').astype(np.float32)
+    samples *= np.float32(1.0/32768)
+    return samples
+
 def transcribe(audio,out,opt,duration,stop,progress,log):
     total=audio_duration(audio,stop);chunks=out/'transcript_chunks';chunks.mkdir(exist_ok=True);n=math.ceil(total/CHUNK)
     def chunk_path(i):return chunks/f'{i:06d}.json'
@@ -266,7 +279,7 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
         check(stop);progress(None,'Загрузка модели Whisper (первый запуск требует интернет)');log(f'Whisper: {opt.model} / {device}')
         return WhisperModel(opt.model,device=device,compute_type='float16' if device=='cuda' else 'int8',cpu_threads=max(1,min(8,(os.cpu_count() or 4)-1)))
     def recognize(wav,i,start,end):
-        segments,info=model.transcribe(str(wav),language=opt.language,beam_size=5,vad_filter=True,condition_on_previous_text=False)
+        segments,info=model.transcribe(whisper_samples(wav),language=opt.language,beam_size=5,vad_filter=True,condition_on_previous_text=False)
         result=[];lo=i*CHUNK;hi=min(total,(i+1)*CHUNK)
         for seg in segments:
             check(stop);a=start+float(seg.start);b=start+float(seg.end);mid=(a+b)/2;text=seg.text.strip()
