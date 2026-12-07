@@ -11,7 +11,6 @@ on:
       - 'requirements.txt'
       - 'ocr_runtime.py'
       - 'core.py'
-      - 'visual_detector.py'
       - 'slide_detection.py'
       - 'lecture.spec'
       - 'worker.py'
