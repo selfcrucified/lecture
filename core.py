@@ -230,6 +230,9 @@ def slide_ocr_batch(exe,langs,crops,out,stop):
             return [str(x) for x in texts]
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
+def restore_region_record(item):
+    return {'crop':tuple(item['crop']),'score':float(item.get('score',0.)),'motion':float(item.get('motion',0.)),'characters':int(item.get('text_chars',0)),'words':int(item.get('text_words',0))}
+
 def detect_slide_regions(video,out,duration,meta,stop,progress,log):
     """Discover presentation ROIs independently in consecutive 30-second windows."""
     state_path=out/'regions.json'
@@ -257,8 +260,7 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
     size=fw*fh*3;samples_per_window=max(3,round(REGION_WINDOW/REGION_SAMPLE))
     frames=[];block_start=start;previous=None;seen=0
     if regions and regions[-1].get('crop'):
-        last=regions[-1]
-        previous={'crop':tuple(last['crop']),'score':float(last.get('score',0.)),'motion':float(last.get('motion',0.)),'characters':int(last.get('text_chars',0)),'words':int(last.get('text_words',0))}
+        previous=restore_region_record(regions[-1])
     def finish_window():
         nonlocal frames,block_start,previous
         check(stop);block_end=min(duration,block_start+REGION_WINDOW)
