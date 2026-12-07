@@ -101,6 +101,7 @@ lecture/
 ├── core.py              # Обработка видео, аудио и распознавание
 ├── glossary.py          # Подбор и ограничение подсказок
 ├── glossary.json        # Тематические научные термины
+├── slide_detection.py   # Адаптивный поиск презентации с temporal OCR
 ├── START.bat            # Установка и запуск
 ├── SELFTEST.bat         # Локальная самопроверка
 ├── requirements.txt    # Зависимости
