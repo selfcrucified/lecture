@@ -313,6 +313,13 @@ def segment_rows(seg,offset,lo,hi,total):
 
 def ocr_engine(stop):
     check(stop)
+    runtime=Path(__file__).with_name('ocr_runtime.py')
+    if runtime.is_file() and (runtime.parent/'.ocr'/'tessdata').is_dir():
+        try:
+            p=subprocess.run([sys.executable,str(runtime),'--check'],capture_output=True,timeout=15,**win_kwargs())
+            check(stop)
+            if p.returncode==0:return '@lecture-tesserocr','rus+eng'
+        except (OSError,subprocess.TimeoutExpired):pass
     exe=shutil.which('tesseract')
     if not exe and os.name=='nt':
         for base in (os.environ.get('ProgramFiles'),os.environ.get('LOCALAPPDATA'),os.environ.get('ProgramFiles(x86)')):
@@ -331,7 +338,8 @@ def ocr_engine(stop):
     except (OSError,subprocess.TimeoutExpired):return None,None
 
 def slide_ocr(exe,langs,path,stop):
-    with watched([exe,str(path),'stdout','-l',langs,'--psm','11'],stop,timeout=30) as (p,tick,verify,err):
+    cmd=([sys.executable,str(Path(__file__).with_name('ocr_runtime.py')),'--ocr',str(path)] if exe=='@lecture-tesserocr' else [exe,str(path),'stdout','-l',langs,'--psm','11'])
+    with watched(cmd,stop,timeout=30) as (p,tick,verify,err):
         # Bound retained text; drain stdout to avoid blocking Tesseract.
         chunks=[];size=0
         while True:
