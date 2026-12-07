@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -r requirements.txt
-      - run: python -m compileall -q app.py core.py glossary.py selftest.py ci_whisper.py ci_ocr.py
+      - run: python -m compileall -q app.py core.py glossary.py ocr_runtime.py selftest.py ci_whisper.py ci_ocr.py
       - run: python selftest.py
       - if: runner.os == 'Windows'
         run: python -c "import tkinter as tk; import app; root=tk.Tk(); app.App(root); root.update(); root.destroy()"
@@ -65,3 +65,22 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: sudo apt-get update -qq && sudo apt-get install -y tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng fonts-dejavu-core
       - run: python ci_ocr.py
+  private-ocr:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      LECTURE_REQUIRE_PRIVATE_OCR: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements.txt
+      - run: python ocr_runtime.py --setup
+      - run: python ci_ocr.py
+      - run: python ocr_runtime.py --setup
