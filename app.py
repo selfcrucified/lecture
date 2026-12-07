@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import ImageTk
 from core import Options, process, preview, source_info, quick_test, VERSION
-from glossary import DEFAULT, OFF, load_glossary, select_terms, custom_terms, MAX_CUSTOM_CHARS
+from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_terms, MAX_CUSTOM_CHARS
 
 BG='#16191f'; FG='#e8edf4'; MUTED='#a0acba'; PANEL='#222731'; BLUE='#4f82e8'
 
@@ -14,7 +14,7 @@ class App:
         self.root=root; root.title('LECTURE.  /  '+VERSION); root.geometry('850x800'); root.minsize(720,690); root.configure(bg=BG)
         self.events=queue.Queue(); self.worker=None; self.stop=threading.Event(); self.last_out=None; self.crop=(0.,0.,1.,1.); self.closing=False
         self.video=tk.StringVar(value=sys.argv[1] if len(sys.argv)>1 else ''); self.dest=tk.StringVar(); self.croptext=tk.StringVar(value='Весь кадр'); self.model=tk.StringVar(value='small'); self.local=tk.StringVar(); self.language=tk.StringVar(value='Русский'); self.device=tk.StringVar(value='CPU (без видеокарты)'); self.sensitivity=tk.StringVar(value='Обычная'); self.interval=tk.StringVar(value='1'); self.stable=tk.StringVar(value='2'); self.res=tk.StringVar(value='1920'); self.slides=tk.BooleanVar(value=True); self.audio=tk.BooleanVar(value=True); self.srt=tk.BooleanVar(value=True); self.status=tk.StringVar(value='Выбери видеозапись лекции.'); self.percent=tk.StringVar(value='0%')
-        self.glossary_profile=tk.StringVar(value=DEFAULT); self.custom_glossary=''; self.lecture_context=''
+        self.glossary_profile=tk.StringVar(value=AUTO); self.custom_glossary=''; self.lecture_context=''
         try:self.glossary_data=load_glossary()
         except (OSError,ValueError):self.glossary_data={};self.glossary_profile.set(OFF)
         style=ttk.Style(); style.theme_use('clam'); style.configure('.',background=BG,foreground=FG,fieldbackground=PANEL,font=('Segoe UI',10)); style.configure('TEntry',insertcolor=FG); style.configure('TCombobox',fieldbackground=PANEL,selectbackground=PANEL,selectforeground=FG,arrowcolor=FG); style.map('TCombobox',fieldbackground=[('readonly',PANEL)],foreground=[('readonly',FG)]); style.configure('TButton',background=PANEL,foreground=FG,padding=(10,7)); style.map('TButton',background=[('active','#343d4b'),('disabled','#20252c')]); style.configure('Accent.TButton',background=BLUE,foreground='white',font=('Segoe UI',11,'bold')); style.map('Accent.TButton',background=[('active','#6496fa'),('disabled','#343d4b')]); style.configure('TCheckbutton',background=BG,foreground=FG); style.configure('Horizontal.TProgressbar',troughcolor=PANEL,background=BLUE,bordercolor=PANEL,lightcolor=BLUE,darkcolor=BLUE)
@@ -36,7 +36,7 @@ class App:
         label('Локальная модель (необяз.)',10); entry(self.local,10,'Папка…',lambda:self.pick_folder(self.local))
         label('Язык',11); combo(self.language,['Русский','Авто','Английский'],11)
         label('Устройство',12); combo(self.device,['CPU (без видеокарты)','NVIDIA CUDA (если настроена)'],12)
-        label('Словарь терминов',13); ttk.Combobox(main,textvariable=self.glossary_profile,values=[OFF,*self.glossary_data],state='readonly',width=34).grid(row=13,column=1,sticky='ew',pady=4); ttk.Button(main,text='Термины…',command=self.glossary_dialog).grid(row=13,column=2,sticky='ew',padx=(8,0))
+        label('Словарь терминов',13); ttk.Combobox(main,textvariable=self.glossary_profile,values=[AUTO,OFF,*self.glossary_data],state='readonly',width=34).grid(row=13,column=1,sticky='ew',pady=4); ttk.Button(main,text='Термины…',command=self.glossary_dialog).grid(row=13,column=2,sticky='ew',padx=(8,0))
         controls=ttk.Frame(main); controls.grid(row=14,column=0,columnspan=3,sticky='ew',pady=(13,6)); controls.columnconfigure(0,weight=1); self.startbtn=ttk.Button(controls,text='ОБРАБОТАТЬ / ПРОДОЛЖИТЬ',style='Accent.TButton',command=self.start); self.startbtn.grid(row=0,column=0,sticky='ew'); self.cancelbtn=ttk.Button(controls,text='Стоп',command=self.cancel,state='disabled'); self.cancelbtn.grid(row=0,column=1,padx=8); self.openbtn=ttk.Button(controls,text='Результаты',command=self.open_out,state='disabled'); self.openbtn.grid(row=0,column=3); self.testbtn=ttk.Button(controls,text='Тест 30 сек',command=lambda:self.start(True)); self.testbtn.grid(row=0,column=2,padx=(0,8))
         line=ttk.Frame(main); line.grid(row=15,column=0,columnspan=3,sticky='ew'); line.columnconfigure(0,weight=1); ttk.Label(line,textvariable=self.status,foreground=MUTED).grid(row=0,column=0,sticky='w'); ttk.Label(line,textvariable=self.percent).grid(row=0,column=1,sticky='e'); self.bar=ttk.Progressbar(main,maximum=100); self.bar.grid(row=16,column=0,columnspan=3,sticky='ew',pady=(5,9))
         self.log=tk.Text(main,height=6,bg=PANEL,fg=FG,insertbackground=FG,relief='flat',font=('Consolas',9),wrap='word',state='disabled'); self.log.grid(row=17,column=0,columnspan=3,sticky='nsew'); scroll=ttk.Scrollbar(main,command=self.log.yview); scroll.grid(row=17,column=3,sticky='ns'); self.log.configure(yscrollcommand=scroll.set)
@@ -91,7 +91,11 @@ class App:
         profile=self.glossary_profile.get()
         ttk.Label(panel,text=profile,font=('Segoe UI',12,'bold'),wraplength=620).pack(anchor='w')
         terms=self.glossary_data.get(profile,[])
-        ttk.Label(panel,text=f'Встроенных терминов: {len(terms)}. В Whisper передаётся ограниченная подборка.').pack(anchor='w',pady=(4,6))
+        if profile==AUTO:
+            terms=list(dict.fromkeys(x for group in self.glossary_data.values() for x in group))
+            note=f'Автоподбор из {len(terms)} записей по тексту слайдов. Нужен Tesseract с rus и eng; без него используется название файла.'
+        else:note=f'Встроенных терминов: {len(terms)}. В Whisper передаётся ограниченная подборка.'
+        ttk.Label(panel,text=note,wraplength=620).pack(anchor='w',pady=(4,6))
         preview=tk.Text(panel,height=8,bg=PANEL,fg=FG,wrap='word',relief='flat')
         preview.pack(fill='both',expand=True);preview.insert('1.0',', '.join(terms));preview.configure(state='disabled')
         ttk.Label(panel,text='Дополнительные термины (через запятую или с новой строки)').pack(anchor='w',pady=(10,4))
@@ -125,7 +129,7 @@ class App:
         if self.srt.get() and local and not Path(local).is_dir():messagebox.showerror('Модель','Папка локальной модели не найдена.');return
         try:terms=select_terms(self.glossary_profile.get(),self.custom_glossary,p.stem) if self.srt.get() else ()
         except (OSError,ValueError) as exc:messagebox.showerror('Словарь',str(exc));return
-        opt=Options(interval=float(self.interval.get()),stable=float(self.stable.get()),sensitivity={'Низкая (меньше кадров)':.065,'Обычная':.025,'Высокая (мелкие изменения)':.009}[self.sensitivity.get()],crop=self.crop,slides=self.slides.get(),audio=self.audio.get(),transcript=self.srt.get(),model=local or self.model.get(),language={'Русский':'ru','Авто':None,'Английский':'en'}[self.language.get()],device='cuda' if self.device.get().startswith('NVIDIA') else 'cpu',max_width=0 if self.res.get()=='Оригинал' else int(self.res.get()),terms=terms,context=self.lecture_context if self.srt.get() else '')
+        opt=Options(interval=float(self.interval.get()),stable=float(self.stable.get()),sensitivity={'Низкая (меньше кадров)':.065,'Обычная':.025,'Высокая (мелкие изменения)':.009}[self.sensitivity.get()],crop=self.crop,slides=self.slides.get(),audio=self.audio.get(),transcript=self.srt.get(),model=local or self.model.get(),language={'Русский':'ru','Авто':None,'Английский':'en'}[self.language.get()],device='cuda' if self.device.get().startswith('NVIDIA') else 'cpu',max_width=0 if self.res.get()=='Оригинал' else int(self.res.get()),terms=terms,context=self.lecture_context if self.srt.get() else '',auto_glossary=self.srt.get() and self.glossary_profile.get()==AUTO,title=p.stem if self.srt.get() and self.glossary_profile.get()==AUTO else '')
         self.stop.clear(); self.last_out=None; self.startbtn.configure(state='disabled'); self.testbtn.configure(state='disabled'); self.cancelbtn.configure(state='normal'); self.openbtn.configure(state='disabled'); self.log.configure(state='normal');self.log.delete('1.0','end');self.log.configure(state='disabled');self.bar.stop();self.bar.configure(mode='determinate',value=0); self.percent.set('0%');self.status.set('Подготовка…')
         def job():
             try: res=(quick_test if test else process)(p,dest,opt,self.stop,lambda f,m:self.events.put(('progress',f,m)),lambda s:self.events.put(('log',s))); self.events.put(('done',*res))
