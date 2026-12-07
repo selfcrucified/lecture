@@ -196,24 +196,62 @@ def ocr_candidate_batch(crops,out,stop,exe,langs):
             return [str(x) for x in result]
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
+def slide_text_is_valid(text,confidence):
+    """OCR is a second opinion, not a hard requirement for diagram-heavy slides."""
+    words=re.findall(r'[^\\W_]{2,}',text or '',flags=re.UNICODE)
+    lines=[line for line in (text or '').splitlines() if len(re.findall(r'[^\\W_]{2,}',line,flags=re.UNICODE))>=2]
+    chars=sum(ch.isalnum() for ch in (text or ''))
+    return (chars>=18 and len(words)>=3 and (len(lines)>=2 or confidence>=.72)) or confidence>=.84
+
 def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
     folder=out/'slides';folder.mkdir(exist_ok=True);state=out/'slide_state.json'
     saved=read_json(state) if state.exists() else {'rows':[],'next':0.,'done':False,'regions':{}}
     rows=[(t,folder/name) for t,name in saved.get('rows',[])]
     regions=dict(saved.get('regions',{}))
     if any(not valid(p) for _,p in rows):raise RuntimeError('Сохранённый слайд отсутствует; удали slide_state.json и запусти повторно.')
-    anchor=None;candidate=None;active=None
+    anchor=None;candidate=None;rejected=None;previous_full=None
     if rows:
         with Image.open(rows[-1][1]) as im:anchor=signature(np.array(im.convert('RGB')))
+    ocr_backend=None
+    if opt.crop==(0.,0.,1.,1.):
+        try:ocr_backend=ocr_engine(stop)
+        except Cancelled:raise
+        except Exception as exc:log(f'Проверка OCR для детектора недоступна: {exc}')
+        if not ocr_backend or not ocr_backend[0]:
+            log('OCR-проверка области недоступна; используем визуальные признаки презентации.')
+            ocr_backend=None
     def checkpoint(next_time,done=False):
         save_json(state,{'rows':[(t,p.name) for t,p in rows],'regions':regions,'next':next_time,'done':done})
+    def verify_candidate(c):
+        if c[7]=='manual':return True
+        if ocr_backend is None:return c[6]>=.55
+        exe,langs=ocr_backend;tmp=None
+        try:
+            with tempfile.NamedTemporaryFile(prefix='lecture-slide-check-',suffix='.jpg',dir=out,delete=False) as handle:tmp=Path(handle.name)
+            Image.fromarray(c[2]).save(tmp,format='JPEG',quality=92)
+            text=slide_ocr(exe,langs,tmp,stop);c[8]=text
+            if slide_text_is_valid(text,c[6]):return True
+            log(f'Кадр {stamp(c[0])} пропущен: OCR не подтвердил текст презентации (визуальная уверенность {c[6]:.2f}).')
+            return False
+        except Cancelled:raise
+        except Exception as exc:
+            log(f'OCR-проверка кадра {stamp(c[0])}: {exc}')
+            return c[6]>=.84
+        finally:
+            if tmp is not None:tmp.unlink(missing_ok=True)
     def commit(c):
         nonlocal anchor
-        t,sig,frame,quality,count,roi,confidence,source=c
+        t,sig,frame,quality,count,roi,confidence,source,text=c
         space(out)
         p=folder/f'{len(rows)+1:05d}_{stamp(t).replace(":","-")}.jpg';tmp=p.with_suffix('.tmp')
         Image.fromarray(frame).save(tmp,format='JPEG',quality=94,subsampling=0);tmp.replace(p)
         rows.append((t,p));regions[p.name]={'roi':[round(float(v),5) for v in roi],'confidence':round(float(confidence),3),'source':source}
+        if text is not None:
+            cache_path=out/'slide_text.json'
+            cache=read_json(cache_path) if cache_path.exists() else {'complete':False,'slides':[]}
+            cached={item['file']:item for item in cache.get('slides',[])}
+            cached[p.name]={'file':p.name,'seconds':t,'text':text}
+            save_json(cache_path,{'complete':False,'slides':list(cached.values())})
         anchor=sig
         log(f'Слайд {len(rows):03d} · {stamp(t)} · {source} · область {regions[p.name]["roi"]}')
     if not saved.get('done'):
@@ -223,15 +261,7 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         if start:log(f'Продолжение поиска слайдов с {stamp(start)}')
         nstable=max(1,math.ceil(opt.stable/opt.interval));vf=f'fps=1/{opt.interval:g}:start_time=0:round=near,scale={w2}:{h2}'
         cmd=[ffmpeg(),'-hide_banner','-loglevel','error','-nostdin','-xerror','-threads','4','-ss',str(start),'-i',str(video),'-map','0:v:0','-an','-sn','-dn','-filter_threads','2','-vf',vf,'-pix_fmt','rgb24','-c:v','rawvideo','-threads','1','-f','rawvideo','-']
-        last_checkpoint=start;size=w2*h2*3;seen=0
-        frame_window=deque(maxlen=5);time_window=deque(maxlen=5);last_detection=-30.
-        manual=not opt.auto_detect
-        if manual:
-            active={'crop':opt.crop,'score':1.0}
-            log('Используется вручную выделенная область слайда.')
-        else:
-            exe,langs=ocr_engine(stop)
-            if not exe:log('Автопоиск слайдов требует доступный Tesseract OCR; используй ручное выделение области.')
+        size=w2*h2*3;seen=0
         with watched(cmd,stop) as (p,tick,verify,err):
             i=0
             while True:
@@ -240,49 +270,37 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
                 tick()
                 if len(raw)!=size:raise RuntimeError('Неполный видеокадр; возможно, видео повреждено.')
                 t=start+i*opt.interval;full=np.frombuffer(raw,dtype=np.uint8).reshape(h2,w2,3)
-                if not manual:
-                    frame_window.append(full.copy());time_window.append(t)
-                    if len(frame_window)>=5 and t-last_detection>=30.:
-                        last_detection=t
-                        try:
-                            found=choose_region(list(frame_window),lambda crops:ocr_candidate_batch(crops,out,stop,exe,langs) if exe else ['']*len(crops))
-                        except Cancelled:raise
-                        except Exception as exc:
-                            log(f'Автопоиск презентации: ошибка OCR ({exc}).');found=None
-                        previous=active
-                        active=smooth_region(active,found)
-                        if active is None:
-                            candidate=None
-                            if previous is not None:log('Область презентации больше не подтверждается; поиск продолжен по всему кадру.')
-                        elif previous is None or previous.get('crop')!=active.get('crop'):
-                            candidate=None
-                            log(f'Область презентации: {active["crop"]}; уверенность {active["score"]:.2f}.')
-                if active is None:
+                preferred=candidate[5] if candidate is not None else None
+                detected=extract_region(full,opt.crop,preferred,previous_full)
+                previous_full=full.copy()
+                if detected is None:
                     candidate=None
                 else:
-                    x1,y1,x2,y2=active['crop']
-                    frame=full[int(y1*h2):int(y2*h2),int(x1*w2):int(x2*w2)].copy()
-                    if frame.size:
-                        sig=signature(frame);q=sharpness(sig);seen+=1
-                        roi=active['crop'];confidence=active['score'];source='manual' if manual else 'automatic'
-                        if anchor is not None and difference(anchor,sig)<opt.sensitivity:
-                            candidate=None
-                        elif candidate is None or difference(candidate[1],sig)>max(.004,opt.sensitivity*.65):
-                            candidate=[t,sig,frame.copy(),q,1,roi,confidence,source]
+                    frame,roi,confidence,source=detected;sig=signature(frame);q=sharpness(sig);seen+=1
+                    if rejected is not None and difference(rejected,sig)<max(.008,opt.sensitivity*.8):
+                        candidate=None
+                    elif anchor is not None and difference(anchor,sig)<opt.sensitivity:
+                        candidate=None
+                    elif candidate is None or difference(candidate[1],sig)>max(.008,opt.sensitivity*.8):
+                        candidate=[t,sig,frame.copy(),q,1,roi,confidence,source,None]
+                    else:
+                        candidate[4]+=1
+                        if q>candidate[3]:
+                            candidate[1:4]=[sig,frame.copy(),q]
+                            candidate[5:8]=[roi,confidence,source];candidate[8]=None
+                    if candidate is not None and candidate[4]>=nstable:
+                        if verify_candidate(candidate):
+                            commit(candidate);candidate=None;rejected=None;checkpoint(t+opt.interval)
                         else:
-                            candidate[4]+=1
-                            if q>candidate[3]:
-                                candidate[1:4]=[sig,frame.copy(),q]
-                                candidate[5:8]=[roi,confidence,source]
-                        if candidate is not None and candidate[4]>=nstable:
-                            commit(candidate);candidate=None;checkpoint(t+opt.interval);last_checkpoint=t
+                            rejected=candidate[1];candidate=None
                 if i%3==0:
                     msg=f'Поиск презентации · {stamp(t)} · найдено {len(rows)}'
                     progress(min(.99,t/duration) if duration else None,msg)
                 i+=1
             verify()
-        if candidate is not None and candidate[4]>=max(1,nstable-1):commit(candidate)
-        if not rows:log('Презентация не обнаружена. Кадры преподавателя и интерфейс конференции не добавлены.')
+        if candidate is not None and candidate[4]>=max(1,nstable-1):
+            if verify_candidate(candidate):commit(candidate)
+        if not rows:log('Презентация не обнаружена. Ложные кадры преподавателя и интерфейса не добавлены.')
         elif seen==0:log('Не найдено областей презентации в просмотренном фрагменте.')
         checkpoint(start+i*opt.interval,True)
     known={p.name for _,p in rows}
