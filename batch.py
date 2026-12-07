@@ -6,7 +6,7 @@ import traceback
 import uuid
 from core import process, atomic
 
-def run_batch(jobs,dest,stop,progress,log,runner=process):
+def run_batch(jobs,dest,stop,progress,log,runner=process,on_result=None):
     dest=Path(dest).resolve()
     dest.mkdir(parents=True,exist_ok=True)
     report=dest/('queue_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:8]+'.json')
@@ -30,6 +30,7 @@ def run_batch(jobs,dest,stop,progress,log,runner=process):
             rec.update(status='Ошибка',errors=[str(exc)])
             log(traceback.format_exc())
         persist()
+        if on_result:on_result(dict(rec))
         log(prefix+' · '+rec['status'])
         if stop.is_set() or rec['status']=='Остановлено':break
     done=sum(r['status']=='Готово' for r in records)
