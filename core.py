@@ -208,6 +208,7 @@ def slide_text_is_valid(text,confidence):
 
 def slide_ocr_batch(exe,langs,crops,out,stop):
     if not crops:return []
+    out=Path(out).resolve()
     with tempfile.TemporaryDirectory(prefix='lecture-region-ocr-',dir=out) as tmp:
         paths=[]
         for i,crop in enumerate(crops):
@@ -241,7 +242,11 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
     if start>=duration:
         save_json(state_path,{'version':1,'window':REGION_WINDOW,'sample_interval':REGION_SAMPLE,'regions':regions,'complete':True})
         return regions
-    exe,langs=ocr_engine(stop)
+    try:exe,langs=ocr_engine(stop)
+    except Cancelled:raise
+    except Exception as exc:
+        log(f'Автоопределение слайдов: OCR недоступен ({exc}). Используй ручное выделение области.')
+        return None
     if not exe:
         log('Автоопределение слайдов требует OCR. Выдели область вручную или установи Tesseract.')
         return None
@@ -257,7 +262,13 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
         nonlocal frames,block_start,previous
         check(stop);block_end=min(duration,block_start+REGION_WINDOW)
         if len(frames)>=3:
-            found=choose_region(frames,lambda crops:slide_ocr_batch(exe,langs,crops,out,stop))
+            def ocr_candidates(crops):
+                try:return slide_ocr_batch(exe,langs,crops,out,stop)
+                except Cancelled:raise
+                except Exception as exc:
+                    log(f'Пакетный OCR для окна {stamp(block_start)} не завершился: {exc}')
+                    return ['']*len(crops)
+            found=choose_region(frames,ocr_candidates)
             found=smooth_region(previous,found)
         else:found=None
         if found:
