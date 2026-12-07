@@ -3,12 +3,13 @@ import csv, hashlib, json, math, os, re, shutil, signal, subprocess, sys, tempfi
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from contextlib import contextmanager
+from collections import deque
 import cv2
 import imageio_ffmpeg
 import numpy as np
 from PIL import Image
 from glossary import whisper_hints, load_glossary, terms_for_window
-from visual_detector import extract_region
+from slide_detection import choose_region, smooth_region
 
 VERSION='1.2'
 cv2.setNumThreads(2)
@@ -172,13 +173,36 @@ def slide_pdf(rows,path,stop=None):
         put(f'trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n');f.flush();os.fsync(f.fileno())
     check(stop);tmp.replace(path)
 
+def ocr_candidate_batch(crops,out,stop,exe,langs):
+    """OCR up to ten candidate regions in one Tesseract process."""
+    with tempfile.TemporaryDirectory(prefix='slide-detect-',dir=out) as tmp:
+        paths=[]
+        for i,crop in enumerate(crops):
+            check(stop);path=Path(tmp)/f'candidate_{i:02d}.jpg'
+            Image.fromarray(crop).save(path,format='JPEG',quality=88)
+            paths.append(path)
+        if not paths:return []
+        if exe=='@lecture-tesserocr':
+            cmd=worker_command('ocr','--ocr-batch',*paths)
+            with watched(cmd,stop,timeout=180) as (p,tick,verify,err):
+                chunks=[]
+                while True:
+                    raw=p.stdout.read(8192)
+                    if not raw:break
+                    tick();chunks.append(raw)
+                verify()
+            result=json.loads(b''.join(chunks).decode('utf-8'))
+            if not isinstance(result,list) or len(result)!=len(paths):raise RuntimeError('OCR вернул некорректный пакет результатов.')
+            return [str(x) for x in result]
+        return [slide_ocr(exe,langs,path,stop) for path in paths]
+
 def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
     folder=out/'slides';folder.mkdir(exist_ok=True);state=out/'slide_state.json'
     saved=read_json(state) if state.exists() else {'rows':[],'next':0.,'done':False,'regions':{}}
     rows=[(t,folder/name) for t,name in saved.get('rows',[])]
     regions=dict(saved.get('regions',{}))
     if any(not valid(p) for _,p in rows):raise RuntimeError('Сохранённый слайд отсутствует; удали slide_state.json и запусти повторно.')
-    anchor=None;candidate=None
+    anchor=None;candidate=None;active=None
     if rows:
         with Image.open(rows[-1][1]) as im:anchor=signature(np.array(im.convert('RGB')))
     def checkpoint(next_time,done=False):
@@ -200,6 +224,14 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         nstable=max(1,math.ceil(opt.stable/opt.interval));vf=f'fps=1/{opt.interval:g}:start_time=0:round=near,scale={w2}:{h2}'
         cmd=[ffmpeg(),'-hide_banner','-loglevel','error','-nostdin','-xerror','-threads','4','-ss',str(start),'-i',str(video),'-map','0:v:0','-an','-sn','-dn','-filter_threads','2','-vf',vf,'-pix_fmt','rgb24','-c:v','rawvideo','-threads','1','-f','rawvideo','-']
         last_checkpoint=start;size=w2*h2*3;seen=0
+        frame_window=deque(maxlen=5);time_window=deque(maxlen=5);last_detection=-30.
+        manual=opt.crop!=(0.,0.,1.,1.)
+        if manual:
+            active={'crop':opt.crop,'score':1.0}
+            log('Используется вручную выделенная область слайда.')
+        else:
+            exe,langs=ocr_engine(stop)
+            if not exe:log('Автопоиск слайдов требует доступный Tesseract OCR; используй ручное выделение области.')
         with watched(cmd,stop) as (p,tick,verify,err):
             i=0
             while True:
@@ -208,30 +240,49 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
                 tick()
                 if len(raw)!=size:raise RuntimeError('Неполный видеокадр; возможно, видео повреждено.')
                 t=start+i*opt.interval;full=np.frombuffer(raw,dtype=np.uint8).reshape(h2,w2,3)
-                preferred=candidate[5] if candidate is not None else None
-                detected=extract_region(full,opt.crop,preferred)
-                if detected is None:
+                if not manual:
+                    frame_window.append(full.copy());time_window.append(t)
+                    if len(frame_window)>=5 and t-last_detection>=30.:
+                        last_detection=t
+                        try:
+                            found=choose_region(list(frame_window),lambda crops:ocr_candidate_batch(crops,out,stop,exe,langs) if exe else ['']*len(crops))
+                        except Cancelled:raise
+                        except Exception as exc:
+                            log(f'Автопоиск презентации: ошибка OCR ({exc}).');found=None
+                        previous=active
+                        active=smooth_region(active,found)
+                        if active is None:
+                            candidate=None
+                            if previous is not None:log('Область презентации больше не подтверждается; поиск продолжен по всему кадру.')
+                        elif previous is None or previous.get('crop')!=active.get('crop'):
+                            candidate=None
+                            log(f'Область презентации: {active["crop"]}; уверенность {active["score"]:.2f}.')
+                if active is None:
                     candidate=None
                 else:
-                    frame,roi,confidence,source=detected;sig=signature(frame);q=sharpness(sig);seen+=1
-                    if anchor is not None and difference(anchor,sig)<opt.sensitivity:
-                        candidate=None
-                    elif candidate is None or difference(candidate[1],sig)>max(.008,opt.sensitivity*.8):
-                        candidate=[t,sig,frame.copy(),q,1,roi,confidence,source]
-                    else:
-                        candidate[4]+=1
-                        if q>candidate[3]:
-                            candidate[1:4]=[sig,frame.copy(),q]
-                            candidate[5:8]=[roi,confidence,source]
-                    if candidate is not None and candidate[4]>=nstable:
-                        commit(candidate);candidate=None;checkpoint(t+opt.interval);last_checkpoint=t
+                    x1,y1,x2,y2=active['crop']
+                    frame=full[int(y1*h2):int(y2*h2),int(x1*w2):int(x2*w2)].copy()
+                    if frame.size:
+                        sig=signature(frame);q=sharpness(sig);seen+=1
+                        roi=active['crop'];confidence=active['score'];source='manual' if manual else 'automatic'
+                        if anchor is not None and difference(anchor,sig)<opt.sensitivity:
+                            candidate=None
+                        elif candidate is None or difference(candidate[1],sig)>max(.004,opt.sensitivity*.65):
+                            candidate=[t,sig,frame.copy(),q,1,roi,confidence,source]
+                        else:
+                            candidate[4]+=1
+                            if q>candidate[3]:
+                                candidate[1:4]=[sig,frame.copy(),q]
+                                candidate[5:8]=[roi,confidence,source]
+                        if candidate is not None and candidate[4]>=nstable:
+                            commit(candidate);candidate=None;checkpoint(t+opt.interval);last_checkpoint=t
                 if i%3==0:
                     msg=f'Поиск презентации · {stamp(t)} · найдено {len(rows)}'
                     progress(min(.99,t/duration) if duration else None,msg)
                 i+=1
             verify()
         if candidate is not None and candidate[4]>=max(1,nstable-1):commit(candidate)
-        if not rows:log('Презентация не обнаружена. Ложные кадры преподавателя и интерфейса не добавлены.')
+        if not rows:log('Презентация не обнаружена. Кадры преподавателя и интерфейс конференции не добавлены.')
         elif seen==0:log('Не найдено областей презентации в просмотренном фрагменте.')
         checkpoint(start+i*opt.interval,True)
     known={p.name for _,p in rows}
@@ -249,7 +300,6 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
     if rows:
         progress(None,'Сборка PDF');slide_pdf(rows,out/'slides.pdf',stop)
     else:
-        # A valid zero-page PDF makes the completed "no presentation" stage resumable.
         slide_pdf([],out/'slides.pdf',stop)
     progress(1,'Слайды готовы' if rows else 'Презентация не обнаружена');return rows
 
