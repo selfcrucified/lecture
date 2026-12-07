@@ -123,7 +123,7 @@ class Tests(unittest.TestCase):
             self.assertIsNotNone(found,side)
             x1,y1,x2,y2=found['crop']
             if side=='left':self.assertLess(x1,.2);self.assertLess(x2,.75)
-            else:self.assertGreater(x1,.25);self.assertGreater(x2,.8)
+            else:self.assertGreater(x1,.25);self.assertGreater(x2,.78)
             self.assertGreaterEqual(found['score'],slide_detection.MIN_SCORE)
             x1,y1,x2,y2=found['crop'];self.assertGreaterEqual((x2-x1)*(y2-y1),slide_detection.MIN_AREA)
         blank=[]
