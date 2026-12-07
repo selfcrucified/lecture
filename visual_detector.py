@@ -61,9 +61,7 @@ def _score(region):
     edge=cv2.Canny(gray,55,145)
     edge_density=float(np.count_nonzero(edge))/edge.size
     n=len(components);rows=len(centers)
-    x_coverage=(max((c[0] for c in components))-min((c[0] for c in components))/max(1,rw)) if len(components)>1 else 0.
-    # Correct the spread calculation independently from confidence.
-    if len(components)>1:x_coverage=(max(c[0] for c in components)-min(c[0] for c in components))/max(1,rw)
+    x_coverage=(max(c[0] for c in components)-min(c[0] for c in components))/max(1,rw) if len(components)>1 else 0.
     text_score=.45*min(1,n/24)+.35*min(1,rows/5)+.20*min(1,line_count/5)
     texture_score=min(1.,edge_density/.09)
     confidence=.82*text_score+.18*texture_score
