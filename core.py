@@ -25,6 +25,12 @@ def stamp(t,srt=False):
     return f'{h:02d}:{m:02d}:{s:02d}'+(f',{ms:03d}' if srt else '')
 
 def ffmpeg(): return imageio_ffmpeg.get_ffmpeg_exe()
+def worker_command(module,*args):
+    if getattr(sys,'frozen',False):
+        # Separate console executable avoids GUI relaunch and preserves pipes.
+        return [str(Path(sys.executable).with_name('LECTURE-worker.exe')),module,*map(str,args)]
+    filename='core.py' if module=='whisper' else 'ocr_runtime.py'
+    return [sys.executable,'-X','utf8','-u',str(Path(__file__).with_name(filename)),*map(str,args)]
 def win_kwargs(): return {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
 
 def atomic(path,data):
@@ -314,9 +320,9 @@ def segment_rows(seg,offset,lo,hi,total):
 def ocr_engine(stop):
     check(stop)
     runtime=Path(__file__).with_name('ocr_runtime.py')
-    if runtime.is_file() and (runtime.parent/'.ocr'/'tessdata').is_dir():
+    if (getattr(sys,'frozen',False) or runtime.is_file()) and (runtime.parent/'.ocr'/'tessdata').is_dir():
         try:
-            p=subprocess.run([sys.executable,str(runtime),'--check'],capture_output=True,timeout=15,**win_kwargs())
+            p=subprocess.run(worker_command('ocr','--check'),capture_output=True,timeout=15,**win_kwargs())
             check(stop)
             if p.returncode==0:return '@lecture-tesserocr','rus+eng'
         except (OSError,subprocess.TimeoutExpired):pass
@@ -338,7 +344,7 @@ def ocr_engine(stop):
     except (OSError,subprocess.TimeoutExpired):return None,None
 
 def slide_ocr(exe,langs,path,stop):
-    cmd=([sys.executable,str(Path(__file__).with_name('ocr_runtime.py')),'--ocr',str(path)] if exe=='@lecture-tesserocr' else [exe,str(path),'stdout','-l',langs,'--psm','11'])
+    cmd=(worker_command('ocr','--ocr',path) if exe=='@lecture-tesserocr' else [exe,str(path),'stdout','-l',langs,'--psm','11'])
     with watched(cmd,stop,timeout=30) as (p,tick,verify,err):
         # Bound retained text; drain stdout to avoid blocking Tesseract.
         chunks=[];size=0
@@ -542,7 +548,7 @@ def quick_test(video,root,opt,stop,progress,log):
 
 def transcribe_isolated(audio,out,opt,duration,stop,progress,log):
     # A native Whisper crash cannot kill Tk or the parent processing job.
-    cmd=[sys.executable,'-X','utf8','-u',str(Path(__file__).resolve()),'--whisper-worker',str(audio),str(out),json.dumps(asdict(opt),ensure_ascii=False),str(duration)]
+    cmd=worker_command('whisper','--whisper-worker',audio,out,json.dumps(asdict(opt),ensure_ascii=False),duration)
     count=None
     with watched(cmd,stop,timeout=900,tree=True) as (p,tick,verify,err):
         for raw in p.stdout:
@@ -556,11 +562,14 @@ def transcribe_isolated(audio,out,opt,duration,stop,progress,log):
     if count is None:raise RuntimeError('Процесс Whisper завершился без результата.')
     return count
 
-if __name__=='__main__' and len(sys.argv)==6 and sys.argv[1]=='--whisper-worker':
-    _,_,audio,out,options,duration=sys.argv
+def whisper_worker(args):
+    audio,out,options,duration=args
     def emit(*args):print(json.dumps(args,ensure_ascii=True),flush=True)
     try:
         count=transcribe(Path(audio),Path(out),Options(**json.loads(options)),float(duration),threading.Event(),lambda *x:emit('progress',*x),lambda s:emit('log',s))
         emit('done',count)
     except Exception:
         traceback.print_exc();sys.exit(1)
+
+if __name__=='__main__' and len(sys.argv)==6 and sys.argv[1]=='--whisper-worker':
+    whisper_worker(sys.argv[2:])
