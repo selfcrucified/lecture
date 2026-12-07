@@ -1,14 +1,16 @@
 <div align="center">
 
-<img src="./lecture-icon.svg" width="100" height="100" alt="LECTURE.">
+<img src="./lecture-icon.png" width="100" alt="LECTURE.">
 
 # LECTURE.
 
 **Локальный инструмент для преобразования видеолекций в учебные материалы.**
 
-![Version: 1.1 · Windows: 10 / 11 · Python: 3.11 / 3.12 · Whisper: local](./readme-badges.svg)
-
-[Статус автоматических тестов](https://github.com/selfcrucified/lecture/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.1-555555)
+![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-555555)
+![Python](https://img.shields.io/badge/Python-3.11%20%2F%203.12-555555)
+![Whisper](https://img.shields.io/badge/Whisper-local-555555)
+[![Tests](https://github.com/selfcrucified/lecture/actions/workflows/ci.yml/badge.svg)](https://github.com/selfcrucified/lecture/actions/workflows/ci.yml)
 
 </div>
 
