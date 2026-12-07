@@ -18,6 +18,16 @@ try:
         assert ui.drop_video(SimpleNamespace(data='{'+str(file)+'}'))=='copy'
         assert Path(ui.video.get())==file
         assert ui.fileinfo.get().endswith('МБ')
+        second=Path(tmp)/'лекция 2.mp4';second.write_bytes(b'y')
+        assert ui.drop_video(SimpleNamespace(data='{'+str(file)+'} {'+str(second)+'}'))=='copy'
+        assert len(ui.batch_files)==2
+        assert '2 файлов' in ui.fileinfo.get()
+        ui.set_batch([str(file),str(file),str(second)])
+        assert len(ui.batch_files)==2
+        ui.queue_dialog();root.update()
+        queue_windows=[w for w in root.winfo_children() if isinstance(w,app.tk.Toplevel)]
+        assert len(queue_windows)==1
+        queue_windows[0].destroy()
     ui.advanced_dialog();root.update()
     windows=[w for w in root.winfo_children() if isinstance(w,app.tk.Toplevel)]
     assert len(windows)==1
