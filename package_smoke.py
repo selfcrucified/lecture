@@ -26,13 +26,15 @@ def main():
     finally:
         if p.poll() is None:p.terminate();p.wait(timeout=15)
     font=ImageFont.truetype(str(Path(os.environ['WINDIR'])/'Fonts'/'arial.ttf'),54)
-    slide=root/'слайд.jpg';image=Image.new('RGB',(1400,450),'white')
+    slide=root/'слайд.jpg';image=Image.new('RGB',(1400,788),'white')
     ImageDraw.Draw(image).multiline_text((50,60),'Salmo salar\nНитрификация',font=font,fill='black',spacing=25)
     image.save(slide,quality=95)
     subprocess.run([str(worker),'ocr','--check'],cwd=root,env=env,check=True,timeout=40)
     recognized=subprocess.check_output([str(worker),'ocr','--ocr',str(slide)],cwd=root,env=env,timeout=40).decode('utf-8')
     print('Packaged OCR:',recognized)
     assert 'salmo salar' in recognized.lower() and 'нитрификация' in recognized.lower(),recognized
+    batch=json.loads(subprocess.check_output([str(worker),'ocr','--ocr-batch',str(slide),str(slide)],cwd=root,env=env,timeout=60).decode('utf-8'))
+    assert len(batch)==2 and 'salmo salar' in batch[0].lower() and 'нитрификация' in batch[1].lower(),batch
     audio=root/'fixture.wav'
     ps="Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $s.SetOutputToWaveFile($args[0]); $s.Speak('This is a university lecture about fish and biology. Fish live in water and breathe through their gills.') } finally { $s.Dispose() }"
     script=root/'speech.ps1';script.write_text(ps,encoding='utf-8')
