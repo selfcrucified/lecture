@@ -8,8 +8,9 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image
 from glossary import whisper_hints, load_glossary, terms_for_window
+from visual_detector import extract_region
 
-VERSION='1.1'
+VERSION='1.2'
 cv2.setNumThreads(2)
 CHUNK=600
 OVERLAP=2
@@ -172,27 +173,33 @@ def slide_pdf(rows,path,stop=None):
     check(stop);tmp.replace(path)
 
 def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
-    folder=out/'slides';folder.mkdir(exist_ok=True); state=out/'slide_state.json'
-    saved=read_json(state) if state.exists() else {'rows':[],'next':0.,'done':False}
-    rows=[(t,folder/name) for t,name in saved['rows']]
+    folder=out/'slides';folder.mkdir(exist_ok=True);state=out/'slide_state.json'
+    saved=read_json(state) if state.exists() else {'rows':[],'next':0.,'done':False,'regions':{}}
+    rows=[(t,folder/name) for t,name in saved.get('rows',[])]
+    regions=dict(saved.get('regions',{}))
     if any(not valid(p) for _,p in rows):raise RuntimeError('Сохранённый слайд отсутствует; удали slide_state.json и запусти повторно.')
-    anchor=None;candidate=None;last=None
+    anchor=None;candidate=None
     if rows:
         with Image.open(rows[-1][1]) as im:anchor=signature(np.array(im.convert('RGB')))
-    def checkpoint(next_time,done=False):save_json(state,{'rows':[(t,p.name) for t,p in rows],'next':next_time,'done':done})
+    def checkpoint(next_time,done=False):
+        save_json(state,{'rows':[(t,p.name) for t,p in rows],'regions':regions,'next':next_time,'done':done})
     def commit(c):
         nonlocal anchor
-        t,sig,frame,quality,count=c; space(out)
+        t,sig,frame,quality,count,roi,confidence,source=c
+        space(out)
         p=folder/f'{len(rows)+1:05d}_{stamp(t).replace(":","-")}.jpg';tmp=p.with_suffix('.tmp')
         Image.fromarray(frame).save(tmp,format='JPEG',quality=94,subsampling=0);tmp.replace(p)
-        rows.append((t,p));anchor=sig;log(f'Слайд {len(rows):03d} · {stamp(t)}')
-    if not saved['done']:
-        start=float(saved['next']);meta=meta or source_info(video,stop);w,h=meta['size']; w2=min(w,opt.max_width) if opt.max_width else w;h2=max(2,round(h*w2/w/2)*2);w2=max(2,w2//2*2)
+        rows.append((t,p));regions[p.name]={'roi':[round(float(v),5) for v in roi],'confidence':round(float(confidence),3),'source':source}
+        anchor=sig
+        log(f'Слайд {len(rows):03d} · {stamp(t)} · {source} · область {regions[p.name]["roi"]}')
+    if not saved.get('done'):
+        start=float(saved.get('next',0.));meta=meta or source_info(video,stop);w,h=meta['size']
+        w2=min(w,opt.max_width) if opt.max_width else w;h2=max(2,round(h*w2/w/2)*2);w2=max(2,w2//2*2)
         if w2*h2>40_000_000:raise RuntimeError('Кадр слишком велик; выбери 1920 или 1280 px.')
         if start:log(f'Продолжение поиска слайдов с {stamp(start)}')
         nstable=max(1,math.ceil(opt.stable/opt.interval));vf=f'fps=1/{opt.interval:g}:start_time=0:round=near,scale={w2}:{h2}'
         cmd=[ffmpeg(),'-hide_banner','-loglevel','error','-nostdin','-xerror','-threads','4','-ss',str(start),'-i',str(video),'-map','0:v:0','-an','-sn','-dn','-filter_threads','2','-vf',vf,'-pix_fmt','rgb24','-c:v','rawvideo','-threads','1','-f','rawvideo','-']
-        last_checkpoint=start;size=w2*h2*3
+        last_checkpoint=start;size=w2*h2*3;seen=0
         with watched(cmd,stop) as (p,tick,verify,err):
             i=0
             while True:
@@ -200,34 +207,50 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
                 if not raw:break
                 tick()
                 if len(raw)!=size:raise RuntimeError('Неполный видеокадр; возможно, видео повреждено.')
-                t=start+i*opt.interval;frame=crop_frame(np.frombuffer(raw,dtype=np.uint8).reshape(h2,w2,3),opt.crop);sig=signature(frame);q=sharpness(sig)
-                if anchor is not None and difference(anchor,sig)<opt.sensitivity:candidate=None
-                elif candidate is None or difference(candidate[1],sig)>max(.008,opt.sensitivity*.8):candidate=[t,sig,frame.copy(),q,1]
+                t=start+i*opt.interval;full=np.frombuffer(raw,dtype=np.uint8).reshape(h2,w2,3)
+                detected=extract_region(full,opt.crop)
+                if detected is None:
+                    candidate=None
                 else:
-                    candidate[4]+=1
-                    if q>candidate[3]:candidate[1:4]=[sig,frame.copy(),q]
-                if candidate is not None and candidate[4]>=nstable:
-                    commit(candidate);candidate=None;checkpoint(t+opt.interval);last_checkpoint=t
-                elif candidate is None and t-last_checkpoint>=60:
-                    checkpoint(t+opt.interval);last_checkpoint=t;space(out)
-                last=(t,sig,frame.copy(),q,1) if not rows else None
-                if i%3==0:progress(min(.99,t/duration) if duration else None,f'Поиск слайдов · {stamp(t)} · найдено {len(rows)}')
+                    frame,roi,confidence,source=detected;sig=signature(frame);q=sharpness(sig);seen+=1
+                    if anchor is not None and difference(anchor,sig)<opt.sensitivity:
+                        candidate=None
+                    elif candidate is None or difference(candidate[1],sig)>max(.008,opt.sensitivity*.8):
+                        candidate=[t,sig,frame.copy(),q,1,roi,confidence,source]
+                    else:
+                        candidate[4]+=1
+                        if q>candidate[3]:
+                            candidate[1:4]=[sig,frame.copy(),q]
+                            candidate[5:8]=[roi,confidence,source]
+                    if candidate is not None and candidate[4]>=nstable:
+                        commit(candidate);candidate=None;checkpoint(t+opt.interval);last_checkpoint=t
+                if i%3==0:
+                    msg=f'Поиск презентации · {stamp(t)} · найдено {len(rows)}'
+                    progress(min(.99,t/duration) if duration else None,msg)
                 i+=1
             verify()
-        if not rows and (candidate or last):commit(candidate or last)
-        # Preserve final short candidate if distinct; may be a transition, marked by its time.
-        elif candidate and candidate[4]>=max(1,nstable-1):commit(candidate)
-        if not rows:raise RuntimeError('Видеокадры не найдены.')
+        if candidate is not None and candidate[4]>=max(1,nstable-1):commit(candidate)
+        if not rows:log('Презентация не обнаружена. Ложные кадры преподавателя и интерфейса не добавлены.')
+        elif seen==0:log('Не найдено областей презентации в просмотренном фрагменте.')
         checkpoint(start+i*opt.interval,True)
     known={p.name for _,p in rows}
     for p in folder.glob('*.jpg'):
         if p.name not in known:p.unlink()
     tmp=out/'slides.csv.tmp'
     with tmp.open('w',encoding='utf-8-sig',newline='') as f:
-        wr=csv.writer(f,delimiter=';');wr.writerow(['slide','time','seconds','file'])
-        for i,(t,p) in enumerate(rows,1):wr.writerow([i,stamp(t),round(t,3),p.name])
+        wr=csv.writer(f,delimiter=';')
+        wr.writerow(['slide','time','seconds','file','x','y','width','height','confidence','source'])
+        for i,(t,p) in enumerate(rows,1):
+            item=regions.get(p.name,{})
+            x,y,x2,y2=item.get('roi',(0,0,1,1))
+            wr.writerow([i,stamp(t),round(t,3),p.name,x,y,round(x2-x,5),round(y2-y,5),item.get('confidence',0),item.get('source','legacy')])
     tmp.replace(out/'slides.csv');check(stop)
-    progress(None,'Сборка PDF');slide_pdf(rows,out/'slides.pdf',stop);progress(1,'Слайды готовы');return rows
+    if rows:
+        progress(None,'Сборка PDF');slide_pdf(rows,out/'slides.pdf',stop)
+    else:
+        # A valid zero-page PDF makes the completed "no presentation" stage resumable.
+        slide_pdf([],out/'slides.pdf',stop)
+    progress(1,'Слайды готовы' if rows else 'Презентация не обнаружена');return rows
 
 def extract_audio(video,out,duration,stop,progress):
     dest=out/'audio.mp3';partial=out/'audio.partial.mp3';partial.unlink(missing_ok=True);space(out,int(duration*8500))
