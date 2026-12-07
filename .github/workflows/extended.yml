@@ -1,0 +1,60 @@
+name: LECTURE extended
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'extended_test.py'
+      - '.github/workflows/extended.yml'
+permissions:
+  contents: read
+jobs:
+  extended:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            case: long
+          - os: ubuntu-latest
+            case: ru
+          - os: windows-latest
+            case: video
+          - os: ubuntu-latest
+            case: video
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt psutil
+      - name: English speech fixture
+        if: matrix.case == 'long'
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          try {
+            $s.SetOutputToWaveFile((Join-Path $PWD 'fixture.wav'))
+            $s.Speak('This is a university lecture about fish and biology. Fish live in water and breathe through their gills. This is a test of speech recognition.')
+          } finally { $s.Dispose() }
+      - name: Russian speech fixture
+        if: matrix.case == 'ru'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng
+          espeak-ng -v ru -s 145 -w fixture.wav "Лекция по биологии. Рыбы живут в воде. Рыбы дышат жабрами. Сегодня мы изучаем строение рыб."
+      - run: python extended_test.py --case ${{ matrix.case }} --fixture fixture.wav
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: extended-${{ matrix.os }}-${{ matrix.case }}
+          path: |
+            extended-output/report.json
+            extended-output/results/**/processing.log
+            extended-output/results/**/result.txt
+            extended-output/results/**/lecture.srt
+          if-no-files-found: warn
