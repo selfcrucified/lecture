@@ -54,7 +54,7 @@ def choose_region(frames,ocr_text):
                     w=x2-x1
                     area=w*h/(GRID_COLS*GRID_ROWS)
                     ratio=(w*tile_w)/(h*tile_h)
-                    if area<MIN_AREA or not .65<=ratio<=2.5:continue
+                    if area<MIN_AREA or not .50<=ratio<=2.5:continue
                     mv=_rect_mean(mi,x1,y1,x2,y2)
                     ed=_rect_mean(ei,x1,y1,x2,y2)
                     stability=1-min(mv/.20,1)
