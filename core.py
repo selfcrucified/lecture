@@ -234,7 +234,7 @@ def restore_region_record(item):
     return {'crop':tuple(item['crop']),'score':float(item.get('score',0.)),'motion':float(item.get('motion',0.)),'characters':int(item.get('text_chars',0)),'words':int(item.get('text_words',0))}
 
 def detect_slide_regions(video,out,duration,meta,stop,progress,log):
-    """Discover presentation ROIs independently in consecutive 30-second windows."""
+    """Discover presentation ROIs independently in consecutive 15-second windows."""
     state_path=out/'regions.json'
     saved=read_json(state_path) if state_path.exists() else {}
     if saved.get('complete') and saved.get('version')==1 and saved.get('window')==REGION_WINDOW:
