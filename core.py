@@ -11,7 +11,7 @@ from PIL import Image
 from glossary import whisper_hints, load_glossary, terms_for_window
 from slide_detection import choose_region, smooth_region, extract_region
 
-VERSION='1.2'
+VERSION='1.3'
 cv2.setNumThreads(2)
 CHUNK=600
 OVERLAP=2
