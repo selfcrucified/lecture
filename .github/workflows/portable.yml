@@ -1,0 +1,36 @@
+name: LECTURE portable Windows
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lecture.spec'
+      - 'worker.py'
+      - 'package_smoke.py'
+      - '.github/workflows/portable.yml'
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt "pyinstaller>=6.11,<7"
+      - run: python ocr_runtime.py --setup
+      - run: python -m PyInstaller --noconfirm --clean lecture.spec
+      - name: Test packaged EXE from Unicode directory
+        run: python package_smoke.py
+      - name: Create portable ZIP
+        shell: powershell
+        run: Compress-Archive -Path dist/LECTURE -DestinationPath LECTURE-Windows-x64.zip -CompressionLevel Optimal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LECTURE-Windows-x64
+          path: LECTURE-Windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
