@@ -91,6 +91,8 @@ def choose_region(frames,ocr_text):
         chars=sum(ch.isalnum() for ch in text)
         lines=[line for line in text.splitlines() if len(re.findall(r'[^\W_]{2,}',line))>=2]
         if chars<MIN_CHARS or len(words)<MIN_WORDS or len(lines)<MIN_LINES:continue
+        # Two short subtitle/control lines are weak evidence of a presentation.
+        if len(lines)==2 and (chars<40 or len(words)<7):continue
         text_score=.65*min(chars/100,1)+.35*min(len(words)/14,1)
         stability=1-min(mv/.20,1)
         edge=min(ed/.13,1)
