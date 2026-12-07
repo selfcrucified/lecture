@@ -18,7 +18,7 @@ class App:
     def __init__(self,root):
         self.root=root; root.title('LECTURE.  /  '+VERSION); root.geometry('820x690'); root.minsize(690,570); root.configure(bg=BG)
         self.events=queue.Queue(); self.worker=None; self.stop=threading.Event(); self.last_out=None; self.crop=(0.,0.,1.,1.); self.closing=False
-        self.video=tk.StringVar(value=sys.argv[1] if len(sys.argv)>1 else ''); self.dest=tk.StringVar(); self.croptext=tk.StringVar(value='Весь кадр'); self.model=tk.StringVar(value='small'); self.local=tk.StringVar(); self.language=tk.StringVar(value='Русский'); self.device=tk.StringVar(value='CPU (без видеокарты)'); self.sensitivity=tk.StringVar(value='Обычная'); self.interval=tk.StringVar(value='1'); self.stable=tk.StringVar(value='2'); self.res=tk.StringVar(value='1920'); self.slides=tk.BooleanVar(value=True); self.audio=tk.BooleanVar(value=True); self.srt=tk.BooleanVar(value=True); self.status=tk.StringVar(value='Выбери видеозапись лекции.'); self.percent=tk.StringVar(value='0%')
+        self.video=tk.StringVar(value=sys.argv[1] if len(sys.argv)>1 else ''); self.dest=tk.StringVar(); self.croptext=tk.StringVar(value='Авто: поиск презентации по кадру'); self.model=tk.StringVar(value='small'); self.local=tk.StringVar(); self.language=tk.StringVar(value='Русский'); self.device=tk.StringVar(value='CPU (без видеокарты)'); self.sensitivity=tk.StringVar(value='Обычная'); self.interval=tk.StringVar(value='1'); self.stable=tk.StringVar(value='2'); self.res=tk.StringVar(value='1920'); self.slides=tk.BooleanVar(value=True); self.audio=tk.BooleanVar(value=True); self.srt=tk.BooleanVar(value=True); self.status=tk.StringVar(value='Выбери видеозапись лекции.'); self.percent=tk.StringVar(value='0%')
         self.ocr_status=tk.StringVar(value='OCR: проверка…'); self.fileinfo=tk.StringVar(value='Файл не выбран'); self.elapsed=tk.StringVar(value=''); self.started=None; self.settings_widgets=[]; self.batch_files=[]; self.export_records=[]
         self.glossary_profile=tk.StringVar(value=AUTO); self.custom_glossary=''; self.lecture_context=''
         try:self.glossary_data=load_glossary()
@@ -49,7 +49,7 @@ class App:
         label('Сохранить',3);checks=ttk.Frame(form);checks.grid(row=3,column=1,columnspan=2,sticky='w')
         for var,txt in [(self.slides,'Слайды + PDF'),(self.audio,'MP3'),(self.srt,'SRT + TXT')]:
             register(ttk.Checkbutton(checks,text=txt,variable=var)).pack(side='left',padx=(0,12))
-        label('Область слайда',4);ttk.Label(form,textvariable=self.croptext,foreground=MUTED).grid(row=4,column=1,sticky='w')
+        label('Поиск слайда',4);ttk.Label(form,textvariable=self.croptext,foreground=MUTED).grid(row=4,column=1,sticky='w')
         register(ttk.Button(form,text='Выделить…',command=self.crop_dialog)).grid(row=4,column=2,sticky='ew',padx=(8,0))
         label('Словарь терминов',5)
         register(ttk.Combobox(form,textvariable=self.glossary_profile,values=[AUTO,OFF,*self.glossary_data],state='readonly',width=30)).grid(row=5,column=1,sticky='ew',pady=4)
@@ -124,7 +124,7 @@ class App:
             seconds=int(time.monotonic()-self.started);h,rest=divmod(seconds,3600);m,s=divmod(rest,60)
             self.elapsed.set(f'Прошло {h:02d}:{m:02d}:{s:02d}')
     def set_video(self,p):
-        self.batch_files=[]; self.video.set(str(p)); self.dest.set(str(Path(p).parent/'LECTURE_output')); self.crop=(0.,0.,1.,1.); self.croptext.set('Весь кадр')
+        self.batch_files=[]; self.video.set(str(p)); self.dest.set(str(Path(p).parent/'LECTURE_output')); self.crop=(0.,0.,1.,1.); self.croptext.set('Авто: поиск презентации по кадру')
         try:self.fileinfo.set(f'{Path(p).stat().st_size/1024**2:.1f} МБ')
         except OSError:self.fileinfo.set('Файл недоступен')
     def drop_video(self,event):
@@ -222,7 +222,7 @@ class App:
         def save():
             a,b,c,d=current['crop'];
             if c-a<.05 or d-b<.05: messagebox.showerror('Область','Выдели область побольше.',parent=top);return
-            self.crop=current['crop']; self.croptext.set('Весь кадр' if self.crop==(0.,0.,1.,1.) else f'Область: {(c-a)*100:.0f}% × {(d-b)*100:.0f}% кадра'); top.destroy()
+            self.crop=current['crop']; self.croptext.set('Авто: поиск презентации по кадру' if self.crop==(0.,0.,1.,1.) else f'Область: {(c-a)*100:.0f}% × {(d-b)*100:.0f}% кадра'); top.destroy()
         ttk.Button(bar,text='Показать кадр',command=load).pack(side='left'); ttk.Button(foot,text='Применить',style='Accent.TButton',command=save).pack(side='right'); ttk.Button(foot,text='Весь кадр',command=reset).pack(side='right',padx=6)
         cv.bind('<Configure>',draw); cv.bind('<ButtonPress-1>',down); cv.bind('<B1-Motion>',move); cv.bind('<ButtonRelease-1>',up); top.after(100,load)
     def glossary_dialog(self):
