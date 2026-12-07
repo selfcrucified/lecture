@@ -7,7 +7,7 @@ import cv2
 import imageio_ffmpeg
 import numpy as np
 from PIL import Image
-from glossary import whisper_hints
+from glossary import whisper_hints, load_glossary, terms_for_window
 
 VERSION='1.1'
 cv2.setNumThreads(2)
@@ -125,7 +125,7 @@ def preview(path,seconds=0):
 class Options:
     interval:float=1.; sensitivity:float=.025; stable:float=2.; crop:tuple=(0.,0.,1.,1.)
     slides:bool=True; audio:bool=True; transcript:bool=True; model:str='small'; language:str|None='ru'; device:str='cpu'; max_width:int=1920
-    terms:tuple=(); context:str=''
+    terms:tuple=(); context:str=''; auto_glossary:bool=False; title:str=''
 
 def crop_frame(frame,crop):
     h,w=frame.shape[:2]; x1,y1,x2,y2=crop
@@ -311,8 +311,98 @@ def segment_rows(seg,offset,lo,hi,total):
     flush()
     return rows
 
+def ocr_engine(stop):
+    check(stop)
+    exe=shutil.which('tesseract')
+    if not exe and os.name=='nt':
+        for base in (os.environ.get('ProgramFiles'),os.environ.get('LOCALAPPDATA'),os.environ.get('ProgramFiles(x86)')):
+            if base:
+                for relative in ('Tesseract-OCR/tesseract.exe','Programs/Tesseract-OCR/tesseract.exe'):
+                    p=Path(base)/relative
+                    if p.is_file():exe=str(p);break
+            if exe:break
+    if not exe:return None,None
+    try:
+        p=subprocess.run([exe,'--list-langs'],capture_output=True,timeout=10,**win_kwargs())
+        check(stop)
+        langs=p.stdout.decode('utf-8','replace').split()
+        available=[lang for lang in ('rus','eng') if lang in langs]
+        return (exe,'+'.join(available)) if p.returncode==0 and available else (None,None)
+    except (OSError,subprocess.TimeoutExpired):return None,None
+
+def slide_ocr(exe,langs,path,stop):
+    with watched([exe,str(path),'stdout','-l',langs,'--psm','11'],stop,timeout=30) as (p,tick,verify,err):
+        # Bound retained text; drain stdout to avoid blocking Tesseract.
+        chunks=[];size=0
+        while True:
+            raw=p.stdout.read(4096)
+            if not raw:break
+            tick()
+            if size<24000:chunks.append(raw[:24000-size]);size+=len(raw[:24000-size])
+        verify()
+    return b''.join(chunks).decode('utf-8','replace').strip()
+
+def automatic_glossary(out,opt,stop,progress,log):
+    path=out/'slide_text.json'
+    if path.exists():
+        saved=read_json(path)
+        if saved.get('complete'):
+            log('Текст слайдов уже обработан; используем сохранённые результаты.')
+            return saved['slides']
+    else:saved={'complete':False,'slides':[]}
+    csv_path=out/'slides.csv'
+    if not csv_path.is_file():
+        log('Автословарь: слайды недоступны; подбор по названию и контексту.')
+        return []
+    exe,langs=ocr_engine(stop)
+    if not exe:
+        log('Автословарь: Tesseract или языковые данные не найдены; подбор по названию и контексту.')
+        return []
+    if 'rus' not in langs:log('Автословарь: нет русского пакета Tesseract (rus); доступен только английский OCR.')
+    with csv_path.open(encoding='utf-8-sig',newline='') as f:rows=list(csv.DictReader(f,delimiter=';'))
+    old={r['file']:r for r in saved['slides']}
+    result=[];failed=0
+    for i,row in enumerate(rows):
+        check(stop);name=row['file'];t=float(row['seconds'])
+        if name in old:item=old[name]
+        else:
+            progress(None,f'Распознавание текста слайдов · {i+1}/{len(rows)}')
+            try:
+                text=slide_ocr(exe,langs,out/'slides'/Path(name).name,stop)
+                item={'file':name,'seconds':t,'text':text}
+            except Cancelled:raise
+            except Exception as exc:
+                failed+=1;log(f'OCR слайда {i+1}: {exc}');item={'file':name,'seconds':t,'text':''}
+        result.append(item)
+        # Save after each slide so that cancellation does not discard work.
+        if name not in old:
+            save_json(path,{'complete':False,'slides':result+list(r for k,r in old.items() if k not in {x['file'] for x in result})})
+    check(stop);save_json(path,{'complete':True,'slides':result})
+    log(f'Автословарь: текст получен с {sum(bool(r["text"]) for r in result)}/{len(rows)} слайдов; ошибок OCR: {failed}.')
+    return result
+
+def glossary_plan(out,opt,total,stop,log):
+    # Freeze the candidate plan for this run; resuming uses identical hints.
+    path=out/'glossary_plan.json'
+    if path.exists():return read_json(path)
+    check(stop)
+    try:catalogue=load_glossary()
+    except (OSError,ValueError) as exc:
+        log(f'Автословарь: база недоступна ({exc}); используются собственные термины.');catalogue={}
+    slide_path=out/'slide_text.json';slides=[]
+    if slide_path.exists():
+        try:slides=sorted((float(r['seconds']),r['text']) for r in read_json(slide_path)['slides'])
+        except (OSError,ValueError,KeyError,TypeError) as exc:log(f'Автословарь: текст слайдов недоступен ({exc}).')
+    plan=[]
+    for i in range(math.ceil(total/CHUNK)):
+        check(stop)
+        plan.append(terms_for_window(catalogue,opt.terms,opt.title+' '+opt.context,slides,max(0,i*CHUNK-OVERLAP),min(total,(i+1)*CHUNK+OVERLAP)))
+    save_json(path,plan)
+    return plan
+
 def transcribe(audio,out,opt,duration,stop,progress,log):
     total=audio_duration(audio,stop);chunks=out/'transcript_chunks';chunks.mkdir(exist_ok=True);n=math.ceil(total/CHUNK)
+    plan=glossary_plan(out,opt,total,stop,log) if opt.auto_glossary else None
     def chunk_path(i):return chunks/f'{i:06d}.json'
     def merge(final=False):
         srt=out/('lecture.srt' if final else 'lecture.partial.srt');txt=out/('lecture.txt' if final else 'lecture.partial.txt');a=srt.with_suffix(srt.suffix+'.tmp');b=txt.with_suffix(txt.suffix+'.tmp');count=0;last=0.
@@ -325,16 +415,15 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
                     count+=1;last=end;sf.write(f'{count}\n{stamp(start,True)} --> {stamp(end,True)}\n{text}\n\n');tf.write(f'[{stamp(start)}] {text}\n')
             sf.flush();tf.flush();os.fsync(sf.fileno());os.fsync(tf.fileno())
         a.replace(srt);b.replace(txt);return count
-    model=None;device=opt.device;hints={}
+    model=None;device=opt.device
     def load():
         from faster_whisper import WhisperModel
         check(stop);progress(None,'Загрузка модели Whisper (первый запуск требует интернет)');log(f'Whisper: {opt.model} / {device}')
-        nonlocal hints
         loaded=WhisperModel(opt.model,device=device,compute_type='float16' if device=='cuda' else 'int8',cpu_threads=max(1,min(8,(os.cpu_count() or 4)-1)))
-        hints=whisper_hints(loaded,opt.terms,opt.context)
-        if hints:log('Тематические подсказки Whisper: '+hints.get('hotwords','')+' '+hints.get('initial_prompt',''))
         return loaded
     def recognize(wav,i,start,end):
+        hints=whisper_hints(model,plan[i] if plan is not None and i<len(plan) else opt.terms,opt.context)
+        if hints:log(f'Подсказки блока {i+1}: '+hints.get('hotwords','')+' '+hints.get('initial_prompt',''))
         segments=recognize_segments(model,whisper_samples(wav),opt.language,stop,log,hints)
         result=[];lo=i*CHUNK;hi=min(total,(i+1)*CHUNK)
         for seg in segments:
@@ -413,7 +502,12 @@ def _process(video,out,opt,stop,progress,log,identity,isolate):
             check(stop)
             if transcript_ready:segments=stages_done['transcript'];emit('Расшифровка уже готова; пропускаем.')
             elif valid(audio) and 'audio' in stages_done:
-                try:segments=(transcribe_isolated if isolate else transcribe)(audio,out,opt,duration,stop,update,emit);mark('transcript',segments)
+                try:
+                    if opt.auto_glossary and not (out/'glossary_plan.json').exists():
+                        try:automatic_glossary(out,opt,stop,update,emit)
+                        except Cancelled:raise
+                        except Exception as exc:emit(f'Автословарь: OCR недоступен ({exc}); продолжаем распознавание.')
+                    segments=(transcribe_isolated if isolate else transcribe)(audio,out,opt,duration,stop,update,emit);mark('transcript',segments)
                 except Cancelled:raise
                 except Exception as exc:failure('Распознавание',exc)
             else:errors.append('SRT: нет извлечённой аудиодорожки.')
