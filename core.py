@@ -260,7 +260,7 @@ def whisper_samples(wav):
     return samples
 
 def recognize_segments(model,samples,language,stop,log):
-    options=dict(language=language,beam_size=5,condition_on_previous_text=False)
+    options=dict(language=language,beam_size=5,condition_on_previous_text=False,word_timestamps=True)
     segments,_=model.transcribe(samples,vad_filter=True,**options)
     found=False
     for seg in segments:
@@ -283,6 +283,31 @@ def recognize_segments(model,samples,language,stop,log):
     for seg in segments:
         check(stop)
         if seg.text.strip():yield seg
+
+def segment_rows(seg,offset,lo,hi,total):
+    """Keep words in their owning chunk and split subtitles across long pauses."""
+    def row(a,b,text):
+        a=max(0.,min(total,a));b=max(a,min(total,b))
+        return [a,b,text.strip()]
+    words=getattr(seg,'words',None)
+    if not words or any(w.start is None or w.end is None or not math.isfinite(w.start) or not math.isfinite(w.end) or w.end<w.start for w in words):
+        a=offset+float(seg.start);b=offset+float(seg.end)
+        return [row(a,b,seg.text)] if seg.text.strip() and lo<=(a+b)/2<hi else []
+    rows=[];group=[]
+    def flush():
+        if group:
+            text=''.join(w[2] for w in group).strip()
+            if text:rows.append(row(group[0][0],max(w[1] for w in group),text))
+            group.clear()
+    for w in words:
+        a=offset+float(w.start);b=offset+float(w.end)
+        if not lo<=(a+b)/2<hi:
+            flush();continue
+        if group and (a-group[-1][1]>1.2 or b-group[0][0]>12):
+            flush()
+        group.append((a,b,w.word))
+    flush()
+    return rows
 
 def transcribe(audio,out,opt,duration,stop,progress,log):
     total=audio_duration(audio,stop);chunks=out/'transcript_chunks';chunks.mkdir(exist_ok=True);n=math.ceil(total/CHUNK)
@@ -307,8 +332,8 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
         segments=recognize_segments(model,whisper_samples(wav),opt.language,stop,log)
         result=[];lo=i*CHUNK;hi=min(total,(i+1)*CHUNK)
         for seg in segments:
-            check(stop);a=start+float(seg.start);b=start+float(seg.end);mid=(a+b)/2;text=seg.text.strip()
-            if text and lo<=mid<hi:result.append([max(0,a),min(total,b),text])
+            check(stop);b=start+float(seg.end)
+            result.extend(segment_rows(seg,start,lo,hi,total))
             progress(min(.99,max(0,b/total)),f'Распознавание · {stamp(b)} · блок {i+1}/{n}')
         return result
     wav=chunks/'working.wav'
