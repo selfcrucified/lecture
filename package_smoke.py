@@ -1,5 +1,6 @@
 """Verify the frozen package rather than source modules."""
 import json
+import csv
 import os
 from pathlib import Path
 import shutil
@@ -50,6 +51,9 @@ def main():
     text=(out/'lecture.srt').read_text(encoding='utf-8')
     assert len(set(re.findall(r'\b(?:fish|water|biology|lecture|gills)\b',text.lower())))>=2,text
     assert 'salmo salar' in (out/'slide_text.json').read_text(encoding='utf-8').lower()
+    with (out/'slides.csv').open(encoding='utf-8-sig',newline='') as f:
+        slide_rows=list(csv.DictReader(f,delimiter=';'))
+    assert slide_rows and float(slide_rows[0]['width'])*float(slide_rows[0]['height'])>=.24,slide_rows
     print('Frozen GUI, OCR, FFmpeg, isolated Whisper and results verified.')
 
 if __name__=='__main__':main()
