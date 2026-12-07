@@ -34,6 +34,8 @@ def speech_case(root, fixture, language, long):
     voice=read_audio(clean)
     assert len(voice)>32000
     voice_seconds=len(voice)/32000
+    voice_samples=np.frombuffer(voice,dtype='<i2').astype(np.float32)/32768
+    print('Fixture RMS:',float(np.sqrt(np.mean(voice_samples**2))), 'peak:',float(np.max(np.abs(voice_samples))),flush=True)
     assert voice_seconds<25,voice_seconds
     # Place speech on both sides of each boundary and a phrase across it.
     # The dense Russian sample tests repeated speech rather than mostly silence.
