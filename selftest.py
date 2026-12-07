@@ -6,6 +6,8 @@ from PIL import Image
 import core
 import glossary
 import batch
+import ai_export
+import zipfile
 
 class Tests(unittest.TestCase):
     @classmethod
@@ -19,6 +21,42 @@ class Tests(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
         return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    def test_ai_export_exact_materials(self):
+        root=self.base/'export_fixture';root.mkdir()
+        folder=root/'lecture_1';folder.mkdir();(folder/'slides').mkdir()
+        for name,data in [('slides.pdf',b'%PDF-test'),('slides.csv',b'slide;seconds'),('lecture.srt',b'1'),('lecture.txt',b'text'),('slide_text.json',b'{}'),('audio.mp3',b'audio'),('job.json',b'{}'),('processing.log',b'log')]:
+            (folder/name).write_bytes(data)
+        (folder/'slides'/'001.jpg').write_bytes(b'jpg')
+        other=root/'unrelated';other.mkdir();(other/'lecture.txt').write_text('other')
+        records=[{'source':str(self.video),'output':str(folder),'status':'Готово'}]
+        target=root/'lecture.zip'
+        ai_export.export_zip(records,target,threading.Event())
+        with zipfile.ZipFile(target) as z:
+            self.assertIsNone(z.testzip())
+            manifest=json.loads(z.read('manifest.json'))
+            self.assertEqual(len(manifest['lectures']),1)
+            entry=manifest['lectures'][0];self.assertFalse(entry['partial'])
+            self.assertEqual(set(entry['files']),{'slides.pdf','slides.csv','lecture.srt','lecture.txt','slide_text.json'})
+            self.assertEqual(entry['source'],self.video.name)
+            self.assertFalse(any('audio.mp3' in n or 'unrelated' in n or 'job.json' in n or n.endswith('.jpg') for n in z.namelist()))
+    def test_ai_export_partial_batch_and_cancel(self):
+        root=self.base/'export_partial';root.mkdir()
+        first=root/'one';first.mkdir();(first/'slides').mkdir()
+        (first/'slides'/'001.jpg').write_bytes(b'jpeg')
+        (first/'lecture.partial.srt').write_bytes(b'partial')
+        second=root/'two';second.mkdir();(second/'lecture.txt').write_bytes(b'complete')
+        records=[{'source':'first.mp4','output':str(first),'status':'Остановлено','test':True},{'source':'second.mp4','output':str(second),'status':'Готово'},{'source':'pending.mp4','output':None,'status':'Ожидает'}]
+        target=root/'batch.zip'
+        ai_export.export_zip(records,target,threading.Event())
+        with zipfile.ZipFile(target) as z:
+            entries=json.loads(z.read('manifest.json'))['lectures']
+            self.assertEqual(len(entries),2);self.assertTrue(entries[0]['partial']);self.assertTrue(entries[0]['test'])
+            self.assertIn('slides/001.jpg',entries[0]['files'])
+        previous=target.read_bytes();stop=threading.Event()
+        with self.assertRaises(core.Cancelled):
+            ai_export.export_zip(records,target,stop,lambda *_:stop.set())
+        self.assertEqual(target.read_bytes(),previous)
+        self.assertFalse(list(root.glob('lecture-export-*.tmp')))
     def test_batch_failure_and_resume(self):
         root=self.base/'batch_failure'
         bad=self.base/'batch_bad.mp4';bad.write_bytes(b'not a movie')
