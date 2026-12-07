@@ -104,7 +104,7 @@ class Tests(unittest.TestCase):
     def test_ai_export_exact_materials(self):
         root=self.base/'export_fixture';root.mkdir()
         folder=root/'lecture_1';folder.mkdir();(folder/'slides').mkdir()
-        for name,data in [('slides.pdf',b'%PDF-test'),('slides.csv',b'slide;seconds'),('lecture.srt',b'1'),('lecture.txt',b'text'),('slide_text.json',b'{}'),('audio.mp3',b'audio'),('job.json',b'{}'),('processing.log',b'log')]:
+        for name,data in [('slides.pdf',b'%PDF-test'),('slides.csv',b'slide;seconds'),('regions.json',b'{\"regions\":[]}'),('lecture.srt',b'1'),('lecture.txt',b'text'),('slide_text.json',b'{}'),('audio.mp3',b'audio'),('job.json',b'{}'),('processing.log',b'log')]:
             (folder/name).write_bytes(data)
         (folder/'slides'/'001.jpg').write_bytes(b'jpg')
         other=root/'unrelated';other.mkdir();(other/'lecture.txt').write_text('other')
@@ -116,7 +116,7 @@ class Tests(unittest.TestCase):
             manifest=json.loads(z.read('manifest.json'))
             self.assertEqual(len(manifest['lectures']),1)
             entry=manifest['lectures'][0];self.assertFalse(entry['partial'])
-            self.assertEqual(set(entry['files']),{'slides.pdf','slides.csv','lecture.srt','lecture.txt','slide_text.json'})
+            self.assertEqual(set(entry['files']),{'slides.pdf','slides.csv','regions.json','lecture.srt','lecture.txt','slide_text.json'})
             self.assertEqual(entry['source'],self.video.name)
             self.assertFalse(any('audio.mp3' in n or 'unrelated' in n or 'job.json' in n or n.endswith('.jpg') for n in z.namelist()))
     def test_ai_export_partial_batch_and_cancel(self):
