@@ -17,7 +17,7 @@ def main():
                     '-i', str(audio), '-shortest', '-c:v', 'libx264', '-threads', '2',
                     '-c:a', 'aac', str(video)], check=True, timeout=120)
     out, status, errors = core.process(video, root / 'results',
-        core.Options(model='tiny', language='en', device='cpu'),
+        core.Options(model='tiny', language='en', device='cpu', terms=('fish','biology','gills')),
         threading.Event(), lambda *_: None, print)
     assert status == 'Готово', (status, errors)
     for name in ('slides.pdf', 'slides.csv', 'audio.mp3', 'lecture.srt', 'lecture.txt'):
