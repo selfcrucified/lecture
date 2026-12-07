@@ -85,6 +85,19 @@ class Tests(unittest.TestCase):
                 calls.append(kwargs['vad_filter']);return iter([]),None
         result=list(core.recognize_segments(Model(),core.np.zeros(16000,dtype=core.np.float32),'ru',threading.Event(),lambda _:None))
         self.assertEqual(calls,[True]);self.assertEqual(result,[])
+    def test_word_timestamps_split_pause(self):
+        W=types.SimpleNamespace
+        seg=W(start=1.,end=24.,text='Рыбы живут в воде.',words=[
+            W(start=1.,end=1.5,word=' Рыбы'),W(start=1.5,end=2.,word=' живут'),
+            W(start=22.,end=22.2,word=' в'),W(start=22.2,end=23.,word=' воде.')])
+        self.assertEqual(core.segment_rows(seg,0,0,60,60),[[1.,2.,'Рыбы живут'],[22.,23.,'в воде.']])
+    def test_word_timestamps_chunk_ownership(self):
+        W=types.SimpleNamespace
+        seg=W(start=0.,end=4.,text='Рыбы живут в воде.',words=[
+            W(start=0.,end=1.,word=' Рыбы'),W(start=1.,end=2.,word=' живут'),
+            W(start=2.,end=3.,word=' в'),W(start=3.,end=4.,word=' воде.')])
+        self.assertEqual(core.segment_rows(seg,598,0,600,1200),[[598.,600.,'Рыбы живут']])
+        self.assertEqual(core.segment_rows(seg,598,600,1200,1200),[[600.,602.,'в воде.']])
     def test_transcript_resume_and_fallback(self):
         calls=[];fail=[True]
         class Model:
