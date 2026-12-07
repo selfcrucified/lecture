@@ -5,6 +5,7 @@ from unittest.mock import patch
 from PIL import Image
 import core
 import glossary
+import batch
 
 class Tests(unittest.TestCase):
     @classmethod
@@ -18,6 +19,31 @@ class Tests(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
         return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    def test_batch_failure_and_resume(self):
+        root=self.base/'batch_failure'
+        bad=self.base/'batch_bad.mp4';bad.write_bytes(b'not a movie')
+        missing=self.base/'batch_missing.mp4'
+        opt=core.Options(transcript=False)
+        jobs=[(self.video,opt),(bad,opt),(missing,opt),(self.video,opt)]
+        out,status,errors=batch.run_batch(jobs,root,threading.Event(),lambda *_:None,lambda _:None)
+        report=core.read_json(next(root.glob('queue_*.json')))
+        self.assertEqual([r['status'] for r in report],['Готово','Завершено с ошибками','Ошибка','Готово'])
+        self.assertEqual(report[0]['output'],report[3]['output'])
+        self.assertTrue(core.valid(Path(report[0]['output'])/'slides.pdf'))
+        self.assertIn('готово 2/4',status);self.assertIn('ошибок 2',status)
+        self.assertTrue(errors)
+    def test_batch_stop_preserves_pending(self):
+        stop=threading.Event();calls=[]
+        def runner(path,dest,opt,event,progress,log):
+            calls.append(path);event.set()
+            return dest/'partial','Остановлено',[]
+        root=self.base/'batch_stop'
+        jobs=[(self.video,core.Options()),(self.noaudio,core.Options())]
+        _,status,errors=batch.run_batch(jobs,root,stop,lambda *_:None,lambda _:None,runner=runner)
+        report=core.read_json(next(root.glob('queue_*.json')))
+        self.assertEqual(len(calls),1)
+        self.assertEqual([r['status'] for r in report],['Остановлено','Ожидает'])
+        self.assertIn('осталось 2',status)
     def test_normal_and_resume(self):
         out,s,e=self.run_job();self.assertEqual(s,'Готово',e)
         with (out/'slides.csv').open(encoding='utf-8-sig') as f:rows=list(csv.DictReader(f,delimiter=';'))
