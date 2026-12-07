@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'ocr_runtime.py'
+      - 'core.py'
       - 'lecture.spec'
       - 'worker.py'
       - 'package_smoke.py'
