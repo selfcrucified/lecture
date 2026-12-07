@@ -60,7 +60,9 @@ def choose_region(frames,ocr_text):
                     stability=1-min(mv/.20,1)
                     edge=min(ed/.13,1)
                     size=min(area/.85,1)
-                    visual=.48*stability+.18*edge+.18*size+.16*(1-min(mv/.05,1))
+                    # Prefer a bounded presentation window over the entire conference canvas.
+                    # Full-screen slides remain a fallback, not the default winner.
+                    visual=.48*stability+.18*edge+.06*size+.12*(1-area)+.16*(1-min(mv/.05,1))
                     if visual>=.32:candidates.append((visual,x1,y1,x2,y2,mv,ed))
     candidates.sort(reverse=True)
     selected=[]
@@ -69,6 +71,22 @@ def choose_region(frames,ocr_text):
         if all(_iou(box,(b[1],b[2],b[3],b[4]))<.68 for b in selected):
             selected.append(c)
             if len(selected)>=10:break
+    # A shared presentation is often a floating window centered over a call.
+    # The whole-frame stability score can otherwise hide it, so explicitly
+    # reserve OCR slots for compact, center-aligned candidates.
+    centered=[]
+    for c in candidates:
+        _,x1,y1,x2,y2,mv,ed=c
+        area=(x2-x1)*(y2-y1)/(GRID_COLS*GRID_ROWS)
+        cx=(x1+x2)/(2*GRID_COLS);cy=(y1+y2)/(2*GRID_ROWS)
+        if MIN_AREA<=area<=.88 and abs(cx-.5)<=.18 and abs(cy-.5)<=.18:
+            centered.append(c)
+    centered.sort(key=lambda c:c[0]+.18*(1-(c[3]-c[1])*(c[4]-c[2])/(GRID_COLS*GRID_ROWS)),reverse=True)
+    for c in centered:
+        box=(c[1],c[2],c[3],c[4])
+        if all(_iou(box,(b[1],b[2],b[3],b[4]))<.78 for b in selected):
+            selected.append(c)
+            if len(selected)>=16:break
     # Always test the whole frame: a genuine full-screen presentation has no
     # external border for the grid search to discover.
     mandatory=(.0,.0,1.0,1.0)
@@ -99,7 +117,9 @@ def choose_region(frames,ocr_text):
         area=((x2-x1)*(y2-y1))/(GRID_COLS*GRID_ROWS)
         size=min(area/.85,1)
         text_density=min(chars/max(1,area*160),1.)
-        score=.35*stability+.12*edge+.18*text_score+.20*text_density+.15*size
+        # Text density and OCR quality matter more than filling the whole frame.
+        # This favors the actual shared window when it sits over a call UI.
+        score=.35*stability+.12*edge+.18*text_score+.20*text_density+.02*size+.13*(1-area)
         if best is None or score>best['score']:
             best={'crop':(x1/GRID_COLS,y1/GRID_ROWS,x2/GRID_COLS,y2/GRID_ROWS),
                   'score':float(score),'motion':float(mv),'edge':float(ed),
