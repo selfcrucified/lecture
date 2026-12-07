@@ -196,15 +196,15 @@ def ocr_candidate_batch(crops,out,stop,exe,langs):
             return [str(x) for x in result]
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
-def slide_text_is_valid(text,confidence):
-    """OCR is a second opinion, not a hard requirement for diagram-heavy slides."""
-    words=re.findall(r'[^\W_]{2,}',text or '',flags=re.UNICODE)
-    lines=[line for line in (text or '').splitlines() if len(re.findall(r'[^\W_]{2,}',line,flags=re.UNICODE))>=2]
-    chars=sum(ch.isalnum() for ch in (text or ''))
-    return (chars>=18 and len(words)>=3 and (len(lines)>=2 or confidence>=.72)) or confidence>=.84
-
 REGION_WINDOW=30.0
 REGION_SAMPLE=1.5
+
+def slide_text_is_valid(text,confidence):
+    """OCR is a second opinion, not a hard requirement for diagram-heavy slides."""
+    words=re.findall(r'[^\\W_]{2,}',text or '',flags=re.UNICODE)
+    lines=[line for line in (text or '').splitlines() if len(re.findall(r'[^\\W_]{2,}',line,flags=re.UNICODE))>=2]
+    chars=sum(ch.isalnum() for ch in (text or ''))
+    return (chars>=18 and len(words)>=3 and (len(lines)>=2 or confidence>=.72)) or confidence>=.84
 
 def slide_ocr_batch(exe,langs,crops,out,stop):
     if not crops:return []
@@ -230,7 +230,7 @@ def slide_ocr_batch(exe,langs,crops,out,stop):
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
 def detect_slide_regions(video,out,duration,meta,stop,progress,log):
-    """Discover the presentation ROI independently for each short time window."""
+    """Discover presentation ROIs independently in consecutive 30-second windows."""
     state_path=out/'regions.json'
     saved=read_json(state_path) if state_path.exists() else {}
     if saved.get('complete') and saved.get('version')==1 and saved.get('window')==REGION_WINDOW:
@@ -243,12 +243,11 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
         return regions
     exe,langs=ocr_engine(stop)
     if not exe:
-        log('Автоопределение слайдов требует встроенный OCR. Выдели область вручную или установи Tesseract.')
+        log('Автоопределение слайдов требует OCR. Выдели область вручную или установи Tesseract.')
         return None
     w,h=meta['size'];scale=min(960/w,540/h,1.0)
     fw=max(2,int(w*scale)//2*2);fh=max(2,int(h*scale)//2*2)
-    fps='2/3' # one high-resolution sample every 1.5 seconds
-    vf=f'fps={fps}:start_time=0,scale={fw}:{fh}'
+    vf=f'fps=2/3:start_time=0,scale={fw}:{fh}'
     cmd=[ffmpeg(),'-hide_banner','-loglevel','error','-nostdin','-xerror','-threads','4','-ss',str(start),'-i',str(video),'-map','0:v:0','-an','-sn','-dn','-filter_threads','2','-vf',vf,'-pix_fmt','rgb24','-c:v','rawvideo','-threads','1','-f','rawvideo','-']
     size=fw*fh*3;samples_per_window=max(3,round(REGION_WINDOW/REGION_SAMPLE))
     frames=[];block_start=start;previous=None;seen=0
@@ -293,29 +292,26 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
     folder=out/'slides';folder.mkdir(exist_ok=True);state=out/'slide_state.json'
     saved=read_json(state) if state.exists() else {'rows':[],'next':0.,'done':False,'regions':{}}
     rows=[(t,folder/name) for t,name in saved.get('rows',[])]
-    regions=dict(saved.get('regions',{}))
+    slide_regions=dict(saved.get('regions',{}))
     if any(not valid(p) for _,p in rows):raise RuntimeError('Сохранённый слайд отсутствует; удали slide_state.json и запусти повторно.')
     anchor=None;candidate=None
     if rows:
         with Image.open(rows[-1][1]) as im:anchor=signature(np.array(im.convert('RGB')))
-    if opt.auto_detect:
+    if opt.auto_detect and not saved.get('done'):
         meta=meta or source_info(video,stop)
-        region_map=detect_slide_regions(video,out,duration,meta,stop,progress,log)
-        region_map=region_map or []
-    else:
-        region_map=None
-        log('Ручная область презентации включена.')
+        region_map=detect_slide_regions(video,out,duration,meta,stop,progress,log) or []
+    else:region_map=[]
     def checkpoint(next_time,done=False):
-        save_json(state,{'rows':[(t,p.name) for t,p in rows],'regions':regions,'next':next_time,'done':done})
+        save_json(state,{'rows':[(t,p.name) for t,p in rows],'regions':slide_regions,'next':next_time,'done':done})
     def commit(c):
         nonlocal anchor
         t,sig,frame,quality,count,roi,confidence,source=c
         space(out)
         p=folder/f'{len(rows)+1:05d}_{stamp(t).replace(":","-")}.jpg';tmp=p.with_suffix('.tmp')
         Image.fromarray(frame).save(tmp,format='JPEG',quality=94,subsampling=0);tmp.replace(p)
-        rows.append((t,p));regions[p.name]={'roi':[round(float(v),5) for v in roi],'confidence':round(float(confidence),3),'source':source}
+        rows.append((t,p));slide_regions[p.name]={'roi':[round(float(v),5) for v in roi],'confidence':round(float(confidence),3),'source':source}
         anchor=sig
-        log(f'Слайд {len(rows):03d} · {stamp(t)} · {source} · область {regions[p.name]["roi"]}')
+        log(f'Слайд {len(rows):03d} · {stamp(t)} · {source} · область {slide_regions[p.name]["roi"]}')
     if not saved.get('done'):
         start=float(saved.get('next',0.));meta=meta or source_info(video,stop);w,h=meta['size']
         w2=min(w,opt.max_width) if opt.max_width else w;h2=max(2,round(h*w2/w/2)*2);w2=max(2,w2//2*2)
@@ -323,42 +319,45 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         if start:log(f'Продолжение извлечения слайдов с {stamp(start)}')
         nstable=max(1,math.ceil(opt.stable/opt.interval));vf=f'fps=1/{opt.interval:g}:start_time=0:round=near,scale={w2}:{h2}'
         cmd=[ffmpeg(),'-hide_banner','-loglevel','error','-nostdin','-xerror','-threads','4','-ss',str(start),'-i',str(video),'-map','0:v:0','-an','-sn','-dn','-filter_threads','2','-vf',vf,'-pix_fmt','rgb24','-c:v','rawvideo','-threads','1','-f','rawvideo','-']
-        size=w2*h2*3;seen=0
-        with watched(cmd,stop) as (p,tick,verify,err):
-            i=0
-            while True:
-                check(stop);raw=p.stdout.read(size)
-                if not raw:break
-                tick()
-                if len(raw)!=size:raise RuntimeError('Неполный видеокадр; возможно, видео повреждено.')
-                t=start+i*opt.interval;full=np.frombuffer(raw,dtype=np.uint8).reshape(h2,w2,3)
-                if opt.auto_detect:
-                    idx=min(len(region_map)-1,int(t//REGION_WINDOW)) if region_map else -1
-                    roi=region_map[idx].get('crop') if idx>=0 else None
-                    confidence=float(region_map[idx].get('score',0.)) if idx>=0 else 0.
-                    source='automatic'
-                else:
-                    roi=opt.crop;confidence=1.;source='manual'
-                if roi is None:
-                    candidate=None
-                else:
-                    frame=crop_frame(full,tuple(roi));sig=signature(frame);q=sharpness(sig);seen+=1
-                    if anchor is not None and difference(anchor,sig)<opt.sensitivity:
-                        candidate=None
-                    elif candidate is None or difference(candidate[1],sig)>max(.008,opt.sensitivity*.8):
-                        candidate=[t,sig,frame.copy(),q,1,tuple(roi),confidence,source]
+        size=w2*h2*3;seen=0;i=0;last_checkpoint=start
+        has_regions=(not opt.auto_detect) or any(r.get('crop') for r in region_map)
+        if has_regions:
+            with watched(cmd,stop) as (p,tick,verify,err):
+                while True:
+                    check(stop);raw=p.stdout.read(size)
+                    if not raw:break
+                    tick()
+                    if len(raw)!=size:raise RuntimeError('Неполный видеокадр; возможно, видео повреждено.')
+                    t=start+i*opt.interval;full=np.frombuffer(raw,dtype=np.uint8).reshape(h2,w2,3)
+                    if opt.auto_detect:
+                        idx=min(len(region_map)-1,int(t//REGION_WINDOW)) if region_map else -1
+                        roi=region_map[idx].get('crop') if idx>=0 else None
+                        confidence=float(region_map[idx].get('score',0.)) if idx>=0 else 0.
+                        source='automatic'
                     else:
-                        candidate[4]+=1
-                        if q>candidate[3]:
-                            candidate[1:4]=[sig,frame.copy(),q]
-                            candidate[5:8]=[tuple(roi),confidence,source]
-                    if candidate is not None and candidate[4]>=nstable:
-                        commit(candidate);candidate=None;checkpoint(t+opt.interval)
-                if i%3==0:
-                    msg=f'Поиск слайдов · {stamp(t)} · найдено {len(rows)}'
-                    progress(min(.99,t/duration) if duration else None,msg)
-                i+=1
-            verify()
+                        roi=opt.crop;confidence=1.;source='manual'
+                    if roi is None:
+                        candidate=None
+                    else:
+                        frame=crop_frame(full,tuple(roi));sig=signature(frame);q=sharpness(sig);seen+=1
+                        if anchor is not None and difference(anchor,sig)<opt.sensitivity:
+                            candidate=None
+                        elif candidate is None or difference(candidate[1],sig)>max(.008,opt.sensitivity*.8):
+                            candidate=[t,sig,frame.copy(),q,1,tuple(roi),confidence,source]
+                        else:
+                            candidate[4]+=1
+                            if q>candidate[3]:
+                                candidate[1:4]=[sig,frame.copy(),q]
+                                candidate[5:8]=[tuple(roi),confidence,source]
+                        if candidate is not None and candidate[4]>=nstable:
+                            commit(candidate);candidate=None;checkpoint(t+opt.interval);last_checkpoint=t
+                    if i%3==0:
+                        msg=f'Поиск слайдов · {stamp(t)} · найдено {len(rows)}'
+                        progress(min(.99,t/duration) if duration else None,msg)
+                    if candidate is None and t-last_checkpoint>=60:
+                        checkpoint(t+opt.interval);last_checkpoint=t
+                    i+=1
+                verify()
         if candidate is not None and candidate[4]>=max(1,nstable-1):commit(candidate)
         if not rows:log('Презентация не обнаружена. Кадры преподавателя и интерфейса не добавлены.')
         checkpoint(start+i*opt.interval,True)
@@ -370,7 +369,7 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         wr=csv.writer(f,delimiter=';')
         wr.writerow(['slide','time','seconds','file','x','y','width','height','confidence','source'])
         for i,(t,p) in enumerate(rows,1):
-            item=regions.get(p.name,{})
+            item=slide_regions.get(p.name,{})
             x,y,x2,y2=item.get('roi',(0,0,1,1))
             wr.writerow([i,stamp(t),round(t,3),p.name,x,y,round(x2-x,5),round(y2-y,5),item.get('confidence',0),item.get('source','legacy')])
     tmp.replace(out/'slides.csv');check(stop)
