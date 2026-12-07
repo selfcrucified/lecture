@@ -133,7 +133,7 @@ def preview(path,seconds=0):
 class Options:
     interval:float=1.; sensitivity:float=.008; stable:float=2.; crop:tuple=(0.,0.,1.,1.)
     slides:bool=True; audio:bool=True; transcript:bool=True; model:str='small'; language:str|None='ru'; device:str='cpu'; max_width:int=1920
-    terms:tuple=(); context:str=''; auto_glossary:bool=False; title:str=''
+    terms:tuple=(); context:str=''; auto_glossary:bool=False; title:str=''; auto_detect:bool=True
 
 def crop_frame(frame,crop):
     h,w=frame.shape[:2]; x1,y1,x2,y2=crop
@@ -225,7 +225,7 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         cmd=[ffmpeg(),'-hide_banner','-loglevel','error','-nostdin','-xerror','-threads','4','-ss',str(start),'-i',str(video),'-map','0:v:0','-an','-sn','-dn','-filter_threads','2','-vf',vf,'-pix_fmt','rgb24','-c:v','rawvideo','-threads','1','-f','rawvideo','-']
         last_checkpoint=start;size=w2*h2*3;seen=0
         frame_window=deque(maxlen=5);time_window=deque(maxlen=5);last_detection=-30.
-        manual=opt.crop!=(0.,0.,1.,1.)
+        manual=not opt.auto_detect
         if manual:
             active={'crop':opt.crop,'score':1.0}
             log('Используется вручную выделенная область слайда.')
