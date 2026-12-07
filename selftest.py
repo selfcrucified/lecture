@@ -101,6 +101,7 @@ class Tests(unittest.TestCase):
             draw.ellipse((210+i*12,35,390+i*12,215),fill=(190,145,115))
             blank.append(np.array(image))
         self.assertIsNone(slide_detection.choose_region(blank,lambda crops:['']*len(crops)))
+        self.assertIsNone(slide_detection.choose_region(blank,lambda crops:['Mute Camera\\nParticipants Chat']*len(crops)))
     def test_ai_export_exact_materials(self):
         root=self.base/'export_fixture';root.mkdir()
         folder=root/'lecture_1';folder.mkdir();(folder/'slides').mkdir()
