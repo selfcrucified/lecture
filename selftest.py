@@ -77,6 +77,74 @@ class Tests(unittest.TestCase):
         result=slide_detection.smooth_region(previous,current)
         self.assertIs(result,previous)
         self.assertEqual(result['characters'],68);self.assertEqual(result['words'],10);self.assertEqual(result['motion'],.01)
+    def test_ocr_evidence_rejects_real_kontur_chat_panel(self):
+        chat="""Контур Tonk
+Гистология и эмбриология рыб
+Чат
+Общий Вопросы Личные
+Сегодня
+Райков Георгий Олегович
+13:00
+день добрый
+13:01
+Райков Георгий Олегович
+Через пару минут еще двое подойдут
+Павел Никишин
+13:02
+добрый день!
+Отправить сообщение"""
+        evidence=slide_detection.ocr_evidence(chat)
+        self.assertFalse(evidence['eligible'])
+        self.assertTrue(evidence['interface_only'])
+        slide="""Строение эукариотической клетки
+Поверхностный аппарат
+Оболочка
+Наружная клеточная мембрана
+Цитоплазма
+Органоиды
+Включения
+Ядро"""
+        self.assertTrue(slide_detection.ocr_evidence(slide)['eligible'])
+        mixed="""Контур Tonk
+Чат
+Общий Вопросы Личные
+Отправить сообщение
+Вопрос 1
+Есть межклеточное вещество?
+Нет
+Да"""
+        self.assertFalse(slide_detection.ocr_evidence(mixed)['eligible'])
+
+    def test_detector_prefers_slide_over_left_chat_panel(self):
+        np=__import__('numpy')
+        frames=[]
+        for _ in range(5):
+            image=Image.new('RGB',(640,360),(28,32,40));draw=ImageDraw.Draw(image)
+            draw.rectangle((0,0,220,359),fill=(65,72,82))
+            for y in range(22,340,28):
+                draw.text((12,y),'Chat user 13:02',fill=(225,230,235))
+            draw.rectangle((270,42,630,326),fill=(248,248,242),outline=(10,15,20),width=4)
+            draw.text((292,62),'LECTURE: FISH BIOLOGY',fill=(10,15,20))
+            for j,y in enumerate((112,158,204,250,290)):
+                draw.text((292,y),f'{j+1}. Salmo salar and aquaculture',fill=(10,15,20))
+            frames.append(np.array(image))
+        def ocr(crops):
+            out=[]
+            for crop in crops:
+                white=float((crop[:,:,0]>190).mean())
+                if white>.55:
+                    out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture\nGrowth and reproduction\nScientific terminology and cell structure')
+                elif white>.16:
+                    out.append('Контур Tonk\nЧат\nОбщий Вопросы Личные\nОтправить сообщение\nВопрос 1\nЕсть межклеточное вещество?')
+                else:
+                    out.append('Контур Tonk\nЧат\nОбщий Вопросы Личные\nСегодня\nОтправить сообщение')
+            return out
+        found=slide_detection.choose_region(frames,ocr)
+        self.assertIsNotNone(found)
+        x1,y1,x2,y2=found['crop']
+        self.assertGreaterEqual(x1,.20)
+        self.assertGreater(x2,.78)
+        self.assertGreaterEqual(found['score'],slide_detection.MIN_SCORE)
     def test_temporal_ocr_detector_finds_centered_presentation_window(self):
         np=__import__('numpy')
         frames=[]
