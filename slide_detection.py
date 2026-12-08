@@ -38,12 +38,17 @@ _STRONG_UI_PATTERNS=(
     r'\bleave\s+(?:the\s+)?meeting\b',
     r'\bmeeting\s+controls?\b',
     r'\bgoogle\.com/search\b',
+    r'\bвы\s+покинули\s+встречу\b',
+    r'\bмгновенный\s+повтор\b',
+    r'\bснимок\s+экрана\b',
+    r'\bостановить\s+и\s+сохранить\b',
+    r'\bсоздайте\s+свое\s+пространство\b',
 )
 _MODERATE_UI_PATTERNS=(
     r'\bчат\b',r'\bchat\b',r'\bсегодня\b',r'\btoday\b',
     r'\bparticipants?\b',r'\bучастники\b',r'\bmute\b',r'\bunmute\b',
     r'\bмикрофон\b',r'\bкамера\b',r'\bshare\s+screen\b',
-    r'\bподелиться\s+экраном\b',
+    r'\bподелиться\s+экраном\b',r'\bnvidia\b',r'\bгалерея\b',
 )
 
 def ocr_evidence(text):
@@ -59,14 +64,22 @@ def ocr_evidence(text):
     moderate=sum(bool(re.search(p,normalized,flags=re.UNICODE)) for p in _MODERATE_UI_PATTERNS)
     time_hits=len(re.findall(r'\b\d{1,2}[:.]\d{2}\b',normalized))
     url_hits=len(re.findall(r'https?://|www\.',normalized))
-    interface_only=(strong>=2 and long_lines<3) or (strong>=1 and moderate>=2 and long_lines<3)
+    short_ratio=sum(1 for ws in line_words if len(ws)<=3)/max(1,len(line_words))
+    name_lines={}
+    for line,ws in zip(lines,line_words):
+        if 2<=len(ws)<=4 and all(word[:1].isupper() for word in re.findall(r'[^\W_]+',line,flags=re.UNICODE)):
+            key=' '.join(ws).lower()
+            name_lines[key]=name_lines.get(key,0)+1
+    repeated_names=sum(1 for count in name_lines.values() if count>=2)
+    chat_signature=repeated_names>=1 and short_ratio>=.65 and long_lines<3
+    interface_only=(strong>=2 and long_lines<4) or (strong>=1 and moderate>=2 and long_lines<4) or chat_signature
     base_valid=chars>=MIN_CHARS and len(words)>=MIN_WORDS and len(lines)>=MIN_LINES
     penalty=min(.52,strong*.13+moderate*.035+min(time_hits,6)*.012+min(url_hits,2)*.025)
     content_bonus=.10*min(long_lines/4,1.)+.035*min(content_lines/6,1.)
     return {
         'eligible':bool(base_valid and not interface_only),
         'characters':chars,'words':len(words),'lines':len(lines),
-        'long_lines':long_lines,'content_lines':content_lines,
+        'long_lines':long_lines,'content_lines':content_lines,'short_ratio':float(short_ratio),'repeated_names':repeated_names,'chat_signature':bool(chat_signature),
         'strong_ui':strong,'moderate_ui':moderate,'time_hits':time_hits,
         'ui_penalty':float(penalty),'content_bonus':float(content_bonus),
         'interface_only':bool(interface_only),
