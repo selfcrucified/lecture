@@ -12,7 +12,7 @@ import numpy as np
 GRID_COLS=24
 GRID_ROWS=18
 SMALL_SIZE=(480,270)
-MIN_AREA=.24
+MIN_AREA=.12
 MIN_CHARS=22
 MIN_WORDS=4
 MIN_LINES=2
@@ -29,8 +29,51 @@ def _iou(a,b):
     bb=max(0.,b[2]-b[0])*max(0.,b[3]-b[1])
     return inter/max(1e-9,aa+bb-inter)
 
+_STRONG_UI_PATTERNS=(
+    r'\bконтур\s+(?:толк|tonk|talk|to\w+)\b',
+    r'\bобщий\s+вопросы\s+личные\b',
+    r'\bотправить\s+сообщение\b',
+    r'\bлента\s+новостей\b',
+    r'\bsend\s+(?:a\s+)?message\b',
+    r'\bleave\s+(?:the\s+)?meeting\b',
+    r'\bmeeting\s+controls?\b',
+    r'\bgoogle\.com/search\b',
+)
+_MODERATE_UI_PATTERNS=(
+    r'\bчат\b',r'\bchat\b',r'\bсегодня\b',r'\btoday\b',
+    r'\bparticipants?\b',r'\bучастники\b',r'\bmute\b',r'\bunmute\b',
+    r'\bмикрофон\b',r'\bкамера\b',r'\bshare\s+screen\b',
+    r'\bподелиться\s+экраном\b',
+)
+
+def ocr_evidence(text):
+    """Estimate whether OCR looks like teaching material or conferencing/browser chrome."""
+    normalized=re.sub(r'\s+',' ',str(text).lower().replace('ё','е')).strip()
+    lines=[re.sub(r'\s+',' ',line).strip() for line in str(text).splitlines() if line.strip()]
+    words=re.findall(r'[^\W_]{2,}',normalized,flags=re.UNICODE)
+    chars=sum(ch.isalnum() for ch in normalized)
+    line_words=[re.findall(r'[^\W_]{2,}',line,flags=re.UNICODE) for line in lines]
+    long_lines=sum(1 for line,ws in zip(lines,line_words) if len(ws)>=5 or (len(line)>=30 and len(ws)>=3))
+    content_lines=sum(1 for ws in line_words if len(ws)>=3)
+    strong=sum(bool(re.search(p,normalized,flags=re.UNICODE)) for p in _STRONG_UI_PATTERNS)
+    moderate=sum(bool(re.search(p,normalized,flags=re.UNICODE)) for p in _MODERATE_UI_PATTERNS)
+    time_hits=len(re.findall(r'\b\d{1,2}[:.]\d{2}\b',normalized))
+    url_hits=len(re.findall(r'https?://|www\.',normalized))
+    interface_only=(strong>=2 and long_lines<3) or (strong>=1 and moderate>=2 and long_lines<3)
+    base_valid=chars>=MIN_CHARS and len(words)>=MIN_WORDS and len(lines)>=MIN_LINES
+    penalty=min(.52,strong*.13+moderate*.035+min(time_hits,6)*.012+min(url_hits,2)*.025)
+    content_bonus=.10*min(long_lines/4,1.)+.035*min(content_lines/6,1.)
+    return {
+        'eligible':bool(base_valid and not interface_only),
+        'characters':chars,'words':len(words),'lines':len(lines),
+        'long_lines':long_lines,'content_lines':content_lines,
+        'strong_ui':strong,'moderate_ui':moderate,'time_hits':time_hits,
+        'ui_penalty':float(penalty),'content_bonus':float(content_bonus),
+        'interface_only':bool(interface_only),
+    }
+
 def choose_region(frames,ocr_text):
-    """Return a normalized crop and evidence, or None when no slide is found."""
+    """Return the best presentation crop, rejecting chat/browser chrome."""
     if len(frames)<3:return None
     small=[cv2.resize(f,SMALL_SIZE,interpolation=cv2.INTER_AREA) for f in frames]
     gray=[cv2.cvtColor(f,cv2.COLOR_RGB2GRAY) for f in small]
@@ -40,90 +83,74 @@ def choose_region(frames,ocr_text):
     motion/=max(1,len(gray)-1)
     median=np.median(np.stack(gray),axis=0).astype(np.uint8)
     edges=cv2.Canny(median,50,150).astype(np.float32)/255.
-    tile_w=SMALL_SIZE[0]//GRID_COLS
-    tile_h=SMALL_SIZE[1]//GRID_ROWS
+    tile_w=SMALL_SIZE[0]//GRID_COLS;tile_h=SMALL_SIZE[1]//GRID_ROWS
     m=motion.reshape(GRID_ROWS,tile_h,GRID_COLS,tile_w).mean(axis=(1,3))
     e=edges.reshape(GRID_ROWS,tile_h,GRID_COLS,tile_w).mean(axis=(1,3))
-    mi=cv2.integral(m);ei=cv2.integral(e)
-    candidates=[]
+    mi=cv2.integral(m);ei=cv2.integral(e);candidates=[]
     for y1 in range(GRID_ROWS):
         for y2 in range(y1+5,GRID_ROWS+1):
             h=y2-y1
             for x1 in range(GRID_COLS):
                 for x2 in range(x1+7,GRID_COLS+1):
-                    w=x2-x1
-                    area=w*h/(GRID_COLS*GRID_ROWS)
+                    w=x2-x1;area=w*h/(GRID_COLS*GRID_ROWS)
                     ratio=(w*tile_w)/(h*tile_h)
-                    if area<MIN_AREA or not .65<=ratio<=2.5:continue
-                    mv=_rect_mean(mi,x1,y1,x2,y2)
-                    ed=_rect_mean(ei,x1,y1,x2,y2)
-                    stability=1-min(mv/.20,1)
-                    edge=min(ed/.13,1)
-                    size=min(area/.85,1)
-                    # Prefer a bounded presentation window over the entire conference canvas.
-                    # Full-screen slides remain a fallback, not the default winner.
-                    visual=.48*stability+.18*edge+.06*size+.12*(1-area)+.16*(1-min(mv/.05,1))
-                    if visual>=.32:candidates.append((visual,x1,y1,x2,y2,mv,ed))
+                    if area<MIN_AREA or not .48<=ratio<=2.5:continue
+                    mv=_rect_mean(mi,x1,y1,x2,y2);ed=_rect_mean(ei,x1,y1,x2,y2)
+                    stability=1-min(mv/.20,1);edge=min(ed/.13,1)
+                    visual=.48*stability+.18*edge+.06*min(area/.85,1)+.12*(1-area)+.16*(1-min(mv/.05,1))
+                    if visual>=.30:candidates.append((visual,x1,y1,x2,y2,mv,ed))
     candidates.sort(reverse=True)
     selected=[]
-    for c in candidates:
-        box=(c[1],c[2],c[3],c[4])
-        if all(_iou(box,(b[1],b[2],b[3],b[4]))<.68 for b in selected):
-            selected.append(c)
-            if len(selected)>=10:break
-    # A shared presentation is often a floating window centered over a call.
-    # The whole-frame stability score can otherwise hide it, so explicitly
-    # reserve OCR slots for compact, center-aligned candidates.
-    centered=[]
-    for c in candidates:
-        _,x1,y1,x2,y2,mv,ed=c
-        area=(x2-x1)*(y2-y1)/(GRID_COLS*GRID_ROWS)
-        cx=(x1+x2)/(2*GRID_COLS);cy=(y1+y2)/(2*GRID_ROWS)
-        if MIN_AREA<=area<=.88 and abs(cx-.5)<=.18 and abs(cy-.5)<=.18:
-            centered.append(c)
-    centered.sort(key=lambda c:c[0]+.18*(1-(c[3]-c[1])*(c[4]-c[2])/(GRID_COLS*GRID_ROWS)),reverse=True)
-    for c in centered:
-        box=(c[1],c[2],c[3],c[4])
-        if all(_iou(box,(b[1],b[2],b[3],b[4]))<.78 for b in selected):
-            selected.append(c)
-            if len(selected)>=16:break
-    # Always test the whole frame: a genuine full-screen presentation has no
-    # external border for the grid search to discover.
-    mandatory=(.0,.0,1.0,1.0)
-    if not any(_iou(mandatory,(b[1]/GRID_COLS,b[2]/GRID_ROWS,b[3]/GRID_COLS,b[4]/GRID_ROWS))>.98 for b in selected):
-        selected.append((0.,0,0,GRID_COLS,GRID_ROWS,0.,0.))
-    frame=frames[len(frames)//2]
-    height,width=frame.shape[:2]
-    best=None;pending=[]
+    def add_group(group,limit):
+        added=0
+        for c in group:
+            box=(c[1],c[2],c[3],c[4])
+            if all(_iou(box,(b[1],b[2],b[3],b[4]))<.78 for b in selected):
+                selected.append(c);added+=1
+                if added>=limit:break
+    # Preserve strongest global candidates, then reserve candidates from
+    # each horizontal zone so a static left chat panel cannot crowd out a
+    # genuine shared window on the right or in the center.
+    add_group(candidates,8)
+    for predicate,limit in (
+        (lambda cx:.28<=cx<=.72,6),
+        (lambda cx:cx>.55,8),
+        (lambda cx:cx<.45,4),
+    ):
+        group=[c for c in candidates if predicate((c[1]+c[3])/(2*GRID_COLS))]
+        add_group(group,limit)
+    # Full-screen presentations remain supported, but must compete on OCR.
+    selected.append((0.,0,0,GRID_COLS,GRID_ROWS,0.,0.))
+    frame=frames[len(frames)//2];height,width=frame.shape[:2]
+    pending=[]
     for c in selected:
         _,x1,y1,x2,y2,mv,ed=c
         x0=round(x1/GRID_COLS*width);x3=round(x2/GRID_COLS*width)
         y0=round(y1/GRID_ROWS*height);y3=round(y2/GRID_ROWS*height)
         crop=frame[y0:y3,x0:x3]
-        if crop.size==0:continue
-        pending.append((c,crop,x0,y0,x3,y3))
+        if crop.size:pending.append((c,crop))
     texts=ocr_text([item[1] for item in pending]) if pending else []
-    for (c,crop,x0,y0,x3,y3),text in zip(pending,texts):
+    best=None
+    for (c,crop),text in zip(pending,texts):
         _,x1,y1,x2,y2,mv,ed=c
-        words=re.findall(r'[^\W_]{2,}',text,flags=re.UNICODE)
-        chars=sum(ch.isalnum() for ch in text)
-        lines=[line for line in text.splitlines() if len(re.findall(r'[^\W_]{2,}',line))>=2]
-        if chars<MIN_CHARS or len(words)<MIN_WORDS or len(lines)<MIN_LINES:continue
-        # Two short subtitle/control lines are weak evidence of a presentation.
-        if len(lines)==2 and (chars<40 or len(words)<7):continue
-        text_score=.65*min(chars/100,1)+.35*min(len(words)/14,1)
-        stability=1-min(mv/.20,1)
-        edge=min(ed/.13,1)
+        evidence=ocr_evidence(text)
+        if not evidence['eligible']:continue
         area=((x2-x1)*(y2-y1))/(GRID_COLS*GRID_ROWS)
-        size=min(area/.85,1)
-        text_density=min(chars/max(1,area*160),1.)
-        # Text density and OCR quality matter more than filling the whole frame.
-        # This favors the actual shared window when it sits over a call UI.
-        score=.35*stability+.12*edge+.18*text_score+.20*text_density+.02*size+.13*(1-area)
+        text_score=.65*min(evidence['characters']/100,1)+.35*min(evidence['words']/14,1)
+        stability=1-min(mv/.20,1);edge=min(ed/.13,1)
+        text_density=min(evidence['characters']/max(1,area*160),1.)
+        score=(.32*stability+.10*edge+.15*text_score+.18*text_density
+               +.02*min(area/.85,1)+.08*(1-area)
+               +evidence['content_bonus']-evidence['ui_penalty'])
         if best is None or score>best['score']:
-            best={'crop':(x1/GRID_COLS,y1/GRID_ROWS,x2/GRID_COLS,y2/GRID_ROWS),
-                  'score':float(score),'motion':float(mv),'edge':float(ed),
-                  'characters':chars,'words':len(words),'lines':len(lines),'text_density':float(text_density)}
+            best={
+                'crop':(x1/GRID_COLS,y1/GRID_ROWS,x2/GRID_COLS,y2/GRID_ROWS),
+                'score':float(score),'motion':float(mv),'edge':float(ed),
+                'characters':evidence['characters'],'words':evidence['words'],
+                'lines':evidence['lines'],'long_lines':evidence['long_lines'],
+                'ui_hits':evidence['strong_ui']+evidence['moderate_ui'],
+                'ui_penalty':evidence['ui_penalty'],'text_density':float(text_density),
+            }
     if best is None or best['score']<MIN_SCORE:return None
     return best
 
