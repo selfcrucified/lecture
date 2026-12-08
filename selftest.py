@@ -199,6 +199,7 @@ class Tests(unittest.TestCase):
             draw.rectangle((150,70,490,290),fill=(244,244,238),outline=(15,20,25),width=4)
             draw.rectangle((484,74,488,286),fill=(0,255,0))
             draw.rectangle((4,4,8,350),fill=(255,0,0))
+            draw.rectangle((632,4,636,350),fill=(255,0,0))
             draw.text((175,88),'LECTURE: FISH BIOLOGY',fill=(10,15,20))
             for j,y in enumerate((125,160,195,230,260)):
                 draw.text((175,y),f'{j+1}. Salmo salar and aquaculture',fill=(10,15,20))
