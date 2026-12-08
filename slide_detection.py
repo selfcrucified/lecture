@@ -159,8 +159,8 @@ def choose_region(frames,ocr_text):
         text_density=min(evidence['characters']/max(1,area*160),1.)
         # Avoid selecting a tiny text block from inside a full slide.
         # Larger coherent presentation regions win unless UI evidence says otherwise.
-        score=(.30*stability+.09*edge+.15*text_score+.16*text_density
-               +.12*min(area/.55,1)
+        score=(.30*stability+.09*edge+.15*text_score+.10*text_density
+               +.18*min(area/.55,1)
                +evidence['content_bonus']-evidence['ui_penalty'])
         if best is None or score>best['score']:
             best={
