@@ -51,6 +51,10 @@ class Tests(unittest.TestCase):
                 image=Image.new('RGB',(640,360),(35,42,52));draw=ImageDraw.Draw(image)
                 x=0 if side=='left' else 320
                 draw.rectangle((x,0,x+319,359),fill=(242,242,236))
+                marker_x=8 if side=='left' else 630
+                other_x=630 if side=='left' else 8
+                draw.rectangle((marker_x,8,marker_x+5,350),fill=(0,255,0))
+                draw.rectangle((other_x,8,other_x+5,350),fill=(255,0,0))
                 draw.text((x+18,22),'LECTURE: FISH BIOLOGY',fill=(15,25,35))
                 for j,y in enumerate((82,132,182,232,282)):
                     draw.text((x+22,y),f'{j+1}. Salmo salar and aquaculture',fill=(15,25,35))
@@ -121,9 +125,11 @@ class Tests(unittest.TestCase):
         for _ in range(5):
             image=Image.new('RGB',(640,360),(28,32,40));draw=ImageDraw.Draw(image)
             draw.rectangle((0,0,220,359),fill=(65,72,82))
+            draw.rectangle((215,5,219,355),fill=(255,0,0))
             for y in range(22,340,28):
                 draw.text((12,y),'Chat user 13:02',fill=(225,230,235))
             draw.rectangle((270,42,630,326),fill=(248,248,242),outline=(10,15,20),width=4)
+            draw.rectangle((624,48,628,320),fill=(0,255,0))
             draw.text((292,62),'LECTURE: FISH BIOLOGY',fill=(10,15,20))
             for j,y in enumerate((112,158,204,250,290)):
                 draw.text((292,y),f'{j+1}. Salmo salar and aquaculture',fill=(10,15,20))
@@ -131,8 +137,10 @@ class Tests(unittest.TestCase):
         def ocr(crops):
             out=[]
             for crop in crops:
+                green=((crop[:,:,1]>220)&(crop[:,:,0]<40)&(crop[:,:,2]<40)).any()
+                red=((crop[:,:,0]>220)&(crop[:,:,1]<40)&(crop[:,:,2]<40)).any()
                 white=float((crop[:,:,0]>190).mean())
-                if white>.55:
+                if green and not red and white>.30:
                     out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture\nGrowth and reproduction\nScientific terminology and cell structure')
                 elif white>.16:
                     out.append('Контур Tonk\nЧат\nОбщий Вопросы Личные\nОтправить сообщение\nВопрос 1\nЕсть межклеточное вещество?')
@@ -143,7 +151,7 @@ class Tests(unittest.TestCase):
         self.assertIsNotNone(found)
         x1,y1,x2,y2=found['crop']
         self.assertGreaterEqual(x1,.20)
-        self.assertGreater(x2,.78)
+        self.assertGreater(x2,.90)
         self.assertGreaterEqual(found['score'],slide_detection.MIN_SCORE)
     def test_temporal_ocr_detector_finds_centered_presentation_window(self):
         np=__import__('numpy')
@@ -151,6 +159,8 @@ class Tests(unittest.TestCase):
         for _ in range(5):
             image=Image.new('RGB',(640,360),(38,43,52));draw=ImageDraw.Draw(image)
             draw.rectangle((150,70,490,290),fill=(244,244,238),outline=(15,20,25),width=4)
+            draw.rectangle((484,74,488,286),fill=(0,255,0))
+            draw.rectangle((4,4,8,350),fill=(255,0,0))
             draw.text((175,88),'LECTURE: FISH BIOLOGY',fill=(10,15,20))
             for j,y in enumerate((125,160,195,230,260)):
                 draw.text((175,y),f'{j+1}. Salmo salar and aquaculture',fill=(10,15,20))
@@ -158,9 +168,9 @@ class Tests(unittest.TestCase):
         def ocr(crops):
             out=[]
             for crop in crops:
-                gray=__import__('cv2').cvtColor(crop,__import__('cv2').COLOR_RGB2GRAY)
-                white=float((gray>180).mean())
-                out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture\nGrowth reproduction genetics' if .42<=white<=.97 else '')
+                green=((crop[:,:,1]>220)&(crop[:,:,0]<40)&(crop[:,:,2]<40)).any()
+                red=((crop[:,:,0]>220)&(crop[:,:,1]<40)&(crop[:,:,2]<40)).any()
+                out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture\nGrowth reproduction genetics' if green and not red else '')
             return out
         found=slide_detection.choose_region(frames,ocr)
         self.assertIsNotNone(found)
@@ -186,7 +196,12 @@ class Tests(unittest.TestCase):
                 draw.ellipse((cx-35,105,cx+35,175),fill=(190,145,115))
                 frames.append(np.array(image))
             def ocr(crops):
-                return [('Salmo salar and aquaculture\nFish biology and scientific terminology\nGrowth and reproduction' if crop.shape[1]/crop.shape[0]<1.4 else '') for crop in crops]
+                out=[]
+                for crop in crops:
+                    green=((crop[:,:,1]>220)&(crop[:,:,0]<40)&(crop[:,:,2]<40)).any()
+                    red=((crop[:,:,0]>220)&(crop[:,:,1]<40)&(crop[:,:,2]<40)).any()
+                    out.append('Salmo salar and aquaculture\nFish biology and scientific terminology\nGrowth and reproduction' if green and not red else '')
+                return out
             found=slide_detection.choose_region(frames,ocr)
             self.assertIsNotNone(found,side)
             x1,y1,x2,y2=found['crop']
