@@ -118,6 +118,23 @@ class Tests(unittest.TestCase):
 Нет
 Да"""
         self.assertFalse(slide_detection.ocr_evidence(mixed)['eligible'])
+        repeated_chat="""Райков Георгий Олегович
+Ермолина Софья
+Райков Георгий Олегович
+Павлюж Диана
+Райков Георгий Олегович
+Ермолина Софья
+Павлюж Диана
+Райков Георгий Олегович
+Ермолина Софья"""
+        self.assertFalse(slide_detection.ocr_evidence(repeated_chat)['eligible'])
+        overlay="""NVIDIA Галерея
+Мгновенный повтор
+Вы покинули встречу
+Снимок экрана
+Создайте своё пространство
+Остановить и сохранить"""
+        self.assertFalse(slide_detection.ocr_evidence(overlay)['eligible'])
 
     def test_detector_prefers_slide_over_left_chat_panel(self):
         np=__import__('numpy')
