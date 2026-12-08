@@ -189,6 +189,10 @@ class Tests(unittest.TestCase):
                 image=Image.new('RGB',(640,360),(35,42,52));draw=ImageDraw.Draw(image)
                 x=0 if side=='left' else 320
                 draw.rectangle((x,0,x+319,359),fill=(242,242,236))
+                marker_x=8 if side=='left' else 630
+                other_x=630 if side=='left' else 8
+                draw.rectangle((marker_x,8,marker_x+5,350),fill=(0,255,0))
+                draw.rectangle((other_x,8,other_x+5,350),fill=(255,0,0))
                 draw.text((x+18,22),'LECTURE: FISH BIOLOGY',fill=(15,25,35))
                 for j,y in enumerate((82,132,182,232,282)):
                     draw.text((x+22,y),f'{j+1}. Salmo salar and aquaculture',fill=(15,25,35))
