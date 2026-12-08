@@ -286,7 +286,7 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
             previous=None
             log(f'Презентационная область не найдена: {stamp(block_start)}–{stamp(block_end)}.')
         regions.append(item)
-        save_json(state_path,{'version':1,'window':REGION_WINDOW,'sample_interval':REGION_SAMPLE,'regions':regions,'complete':False})
+        save_json(state_path,{'version':REGION_VERSION,'window':REGION_WINDOW,'sample_interval':REGION_SAMPLE,'regions':regions,'complete':False})
         progress(min(.25,.25*block_end/duration) if duration else None,f'Поиск презентации · {stamp(block_end)}')
         block_start=block_end;frames=[]
     with watched(cmd,stop,timeout=180) as (p,tick,verify,err):
