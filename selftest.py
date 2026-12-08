@@ -170,6 +170,27 @@ class Tests(unittest.TestCase):
         self.assertGreaterEqual(x1,.20)
         self.assertGreater(x2,.90)
         self.assertGreaterEqual(found['score'],slide_detection.MIN_SCORE)
+    def test_fullscreen_slide_keeps_full_slide_bounds(self):
+        np=__import__('numpy')
+        frames=[]
+        for _ in range(5):
+            image=Image.new('RGB',(640,360),(248,248,244));draw=ImageDraw.Draw(image)
+            draw.text((24,20),'LECTURE: FISH BIOLOGY',fill=(10,15,20))
+            for j,y in enumerate((72,116,160,204,248,292)):
+                draw.text((24,y),f'{j+1}. Salmo salar and aquaculture research',fill=(10,15,20))
+            frames.append(np.array(image))
+        def ocr(crops):
+            out=[]
+            for crop in crops:
+                if crop.shape[1]>=560 and crop.shape[0]>=310:
+                    out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture research\nOncorhynchus mykiss\nAquaculture and fish reproduction\nScientific terminology and cell biology')
+                else:
+                    out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture')
+            return out
+        found=slide_detection.choose_region(frames,ocr)
+        self.assertIsNotNone(found)
+        x1,y1,x2,y2=found['crop']
+        self.assertGreaterEqual((x2-x1)*(y2-y1),.80)
     def test_temporal_ocr_detector_finds_centered_presentation_window(self):
         np=__import__('numpy')
         frames=[]
