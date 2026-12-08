@@ -11,7 +11,7 @@ from PIL import Image
 from glossary import whisper_hints, load_glossary, terms_for_window
 from slide_detection import choose_region, smooth_region, extract_region
 
-VERSION='1.4'
+VERSION='1.5'
 cv2.setNumThreads(2)
 CHUNK=600
 OVERLAP=2
@@ -197,6 +197,8 @@ def ocr_candidate_batch(crops,out,stop,exe,langs):
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
 REGION_WINDOW=15.0
+REGION_VERSION=2
+SLIDE_DETECTOR_VERSION=2
 REGION_SAMPLE=1.5
 
 def slide_text_is_valid(text,confidence):
@@ -231,19 +233,19 @@ def slide_ocr_batch(exe,langs,crops,out,stop):
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
 def restore_region_record(item):
-    return {'crop':tuple(item['crop']),'score':float(item.get('score',0.)),'motion':float(item.get('motion',0.)),'characters':int(item.get('text_chars',0)),'words':int(item.get('text_words',0))}
+    return {'crop':tuple(item['crop']),'score':float(item.get('score',0.)),'motion':float(item.get('motion',0.)),'characters':int(item.get('text_chars',0)),'words':int(item.get('text_words',0)),'long_lines':int(item.get('long_lines',0)),'ui_hits':int(item.get('ui_hits',0))}
 
 def detect_slide_regions(video,out,duration,meta,stop,progress,log):
     """Discover presentation ROIs independently in consecutive 15-second windows."""
     state_path=out/'regions.json'
     saved=read_json(state_path) if state_path.exists() else {}
-    if saved.get('complete') and saved.get('version')==1 and saved.get('window')==REGION_WINDOW:
+    if saved.get('complete') and saved.get('version')==REGION_VERSION and saved.get('window')==REGION_WINDOW:
         log('Карта областей презентации уже готова; используем сохранённую.')
         return saved.get('regions',[])
-    regions=list(saved.get('regions',[])) if saved.get('version')==1 and saved.get('window')==REGION_WINDOW else []
+    regions=list(saved.get('regions',[])) if saved.get('version')==REGION_VERSION and saved.get('window')==REGION_WINDOW else []
     start_block=len(regions);start=start_block*REGION_WINDOW
     if start>=duration:
-        save_json(state_path,{'version':1,'window':REGION_WINDOW,'sample_interval':REGION_SAMPLE,'regions':regions,'complete':True})
+        save_json(state_path,{'version':REGION_VERSION,'window':REGION_WINDOW,'sample_interval':REGION_SAMPLE,'regions':regions,'complete':True})
         return regions
     try:exe,langs=ocr_engine(stop)
     except Cancelled:raise
@@ -276,9 +278,9 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
         else:found=None
         if found:
             crop=[round(float(v),5) for v in found['crop']]
-            item={'start':round(block_start,3),'end':round(block_end,3),'crop':crop,'score':round(float(found['score']),3),'motion':round(float(found['motion']),4),'text_chars':int(found['characters']),'text_words':int(found['words'])}
+            item={'start':round(block_start,3),'end':round(block_end,3),'crop':crop,'score':round(float(found['score']),3),'motion':round(float(found['motion']),4),'text_chars':int(found['characters']),'text_words':int(found['words']),'long_lines':int(found.get('long_lines',0)),'ui_hits':int(found.get('ui_hits',0))}
             previous=found
-            log(f'Область презентации {stamp(block_start)}–{stamp(block_end)}: x={crop[0]:.2f}, y={crop[1]:.2f}, x2={crop[2]:.2f}, y2={crop[3]:.2f}; OCR {item["text_chars"]} знаков.')
+            log(f'Область презентации {stamp(block_start)}–{stamp(block_end)}: x={crop[0]:.2f}, y={crop[1]:.2f}, x2={crop[2]:.2f}, y2={crop[3]:.2f}; OCR {item["text_chars"]} знаков; UI-маркеров {item["ui_hits"]}.')
         else:
             item={'start':round(block_start,3),'end':round(block_end,3),'crop':None,'score':0.}
             previous=None
@@ -304,7 +306,12 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
 
 def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
     folder=out/'slides';folder.mkdir(exist_ok=True);state=out/'slide_state.json'
-    saved=read_json(state) if state.exists() else {'rows':[],'next':0.,'done':False,'regions':{}}
+    saved=read_json(state) if state.exists() else {'rows':[],'next':0.,'done':False,'regions':{},'detector_version':SLIDE_DETECTOR_VERSION}
+    if opt.auto_detect and saved.get('detector_version')!=SLIDE_DETECTOR_VERSION:
+        log('Обновлён алгоритм поиска презентации; старые слайды будут извлечены заново.')
+        for old_slide in folder.glob('*.jpg'):
+            old_slide.unlink(missing_ok=True)
+        saved={'rows':[],'next':0.,'done':False,'regions':{},'detector_version':SLIDE_DETECTOR_VERSION}
     rows=[(t,folder/name) for t,name in saved.get('rows',[])]
     slide_regions=dict(saved.get('regions',{}))
     if any(not valid(p) for _,p in rows):raise RuntimeError('Сохранённый слайд отсутствует; удали slide_state.json и запусти повторно.')
@@ -316,7 +323,7 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         region_map=detect_slide_regions(video,out,duration,meta,stop,progress,log) or []
     else:region_map=[]
     def checkpoint(next_time,done=False):
-        save_json(state,{'rows':[(t,p.name) for t,p in rows],'regions':slide_regions,'next':next_time,'done':done})
+        save_json(state,{'rows':[(t,p.name) for t,p in rows],'regions':slide_regions,'next':next_time,'done':done,'detector_version':SLIDE_DETECTOR_VERSION})
     def commit(c):
         nonlocal anchor
         t,sig,frame,quality,count,roi,confidence,source=c
