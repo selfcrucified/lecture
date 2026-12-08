@@ -300,7 +300,7 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
         verify()
     if frames:finish_window()
     if not seen and duration>0:raise RuntimeError('Не удалось прочитать кадры для поиска презентации.')
-    save_json(state_path,{'version':1,'window':REGION_WINDOW,'sample_interval':REGION_SAMPLE,'regions':regions,'complete':True})
+    save_json(state_path,{'version':REGION_VERSION,'window':REGION_WINDOW,'sample_interval':REGION_SAMPLE,'regions':regions,'complete':True})
     log(f'Анализ расположения завершён: найдено областей в {sum(bool(r.get("crop")) for r in regions)}/{len(regions)} временных блоках.')
     return regions
 
