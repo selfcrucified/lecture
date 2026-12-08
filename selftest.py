@@ -208,7 +208,8 @@ class Tests(unittest.TestCase):
             for crop in crops:
                 green=((crop[:,:,1]>220)&(crop[:,:,0]<40)&(crop[:,:,2]<40)).any()
                 red=((crop[:,:,0]>220)&(crop[:,:,1]<40)&(crop[:,:,2]<40)).any()
-                out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture\nGrowth reproduction genetics' if green and not red else '')
+                white=float((crop[:,:,0]>180).mean())
+                out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture\nGrowth reproduction genetics' if green and not red and .42<=white<=.97 else '')
             return out
         found=slide_detection.choose_region(frames,ocr)
         self.assertIsNotNone(found)
