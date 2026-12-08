@@ -123,7 +123,7 @@ def choose_region(frames,ocr_text):
     # catches shared windows that occupy a whole side while excluding the
     # opposite chat/camera column from the OCR candidate.
     add_group([c for c in candidates if c[1]==0 and c[3]<=16],5)
-    add_group([c for c in candidates if c[3]==GRID_COLS and c[1]>=8],5)
+    add_group([c for c in candidates if c[3]==GRID_COLS and c[1]>=9],5)
     # Full-screen presentations remain supported, but must compete on OCR.
     selected.append((0.,0,0,GRID_COLS,GRID_ROWS,0.,0.))
     frame=frames[len(frames)//2];height,width=frame.shape[:2]
