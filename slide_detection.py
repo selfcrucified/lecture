@@ -148,7 +148,7 @@ def choose_region(frames,ocr_text):
         crop=frame[y0:y3,x0:x3]
         if crop.size:pending.append((c,crop))
     texts=ocr_text([item[1] for item in pending]) if pending else []
-    best=None
+    best=None;full_candidate=None
     for (c,crop),text in zip(pending,texts):
         _,x1,y1,x2,y2,mv,ed=c
         evidence=ocr_evidence(text)
@@ -157,20 +157,30 @@ def choose_region(frames,ocr_text):
         text_score=.65*min(evidence['characters']/100,1)+.35*min(evidence['words']/14,1)
         stability=1-min(mv/.20,1);edge=min(ed/.13,1)
         text_density=min(evidence['characters']/max(1,area*160),1.)
-        # Avoid selecting a tiny text block from inside a full slide.
-        # Larger coherent presentation regions win unless UI evidence says otherwise.
         score=(.30*stability+.09*edge+.15*text_score+.10*text_density
                +.18*min(area/.55,1)
                +evidence['content_bonus']-evidence['ui_penalty'])
-        if best is None or score>best['score']:
-            best={
-                'crop':(x1/GRID_COLS,y1/GRID_ROWS,x2/GRID_COLS,y2/GRID_ROWS),
-                'score':float(score),'motion':float(mv),'edge':float(ed),
-                'characters':evidence['characters'],'words':evidence['words'],
-                'lines':evidence['lines'],'long_lines':evidence['long_lines'],
-                'ui_hits':evidence['strong_ui']+evidence['moderate_ui'],
-                'ui_penalty':evidence['ui_penalty'],'text_density':float(text_density),
-            }
+        result={
+            'crop':(x1/GRID_COLS,y1/GRID_ROWS,x2/GRID_COLS,y2/GRID_ROWS),
+            'score':float(score),'motion':float(mv),'edge':float(ed),
+            'characters':evidence['characters'],'words':evidence['words'],
+            'lines':evidence['lines'],'long_lines':evidence['long_lines'],
+            'ui_hits':evidence['strong_ui']+evidence['moderate_ui'],
+            'strong_ui':evidence['strong_ui'],'moderate_ui':evidence['moderate_ui'],
+            'ui_penalty':evidence['ui_penalty'],'text_density':float(text_density),
+        }
+        if x1==0 and y1==0 and x2==GRID_COLS and y2==GRID_ROWS:
+            full_candidate=result
+        if best is None or score>best['score']:best=result
+    # When the whole frame itself contains coherent lecture text and no
+    # conferencing UI, keep it rather than trimming to a dense text fragment.
+    # This is especially important for genuine full-screen slides.
+    if best is not None and full_candidate is not None:
+        comparable=(full_candidate['characters']>=best['characters']*.65
+                    and full_candidate['long_lines']>=max(1,best['long_lines']-1))
+        if (full_candidate['score']>=MIN_SCORE and full_candidate['strong_ui']==0
+                and full_candidate['moderate_ui']<=1 and comparable):
+            best=full_candidate
     if best is None or best['score']<MIN_SCORE:return None
     return best
 
