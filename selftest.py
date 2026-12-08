@@ -140,6 +140,7 @@ class Tests(unittest.TestCase):
                 green=((crop[:,:,1]>220)&(crop[:,:,0]<40)&(crop[:,:,2]<40)).any()
                 red=((crop[:,:,0]>220)&(crop[:,:,1]<40)&(crop[:,:,2]<40)).any()
                 white=float((crop[:,:,0]>190).mean())
+                print('DBG-MIXED',crop.shape,green,red,white)
                 if green and not red and white>.30:
                     out.append('LECTURE FISH BIOLOGY\nSalmo salar and aquaculture\nGrowth and reproduction\nScientific terminology and cell structure')
                 elif white>.16:
