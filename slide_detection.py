@@ -119,6 +119,11 @@ def choose_region(frames,ocr_text):
     ):
         group=[c for c in candidates if predicate((c[1]+c[3])/(2*GRID_COLS))]
         add_group(group,limit)
+    # Explicitly reserve crops that reach the left/right frame edge. This
+    # catches shared windows that occupy a whole side while excluding the
+    # opposite chat/camera column from the OCR candidate.
+    add_group([c for c in candidates if c[1]==0 and c[3]<=16],5)
+    add_group([c for c in candidates if c[3]==GRID_COLS and c[1]>=8],5)
     # Full-screen presentations remain supported, but must compete on OCR.
     selected.append((0.,0,0,GRID_COLS,GRID_ROWS,0.,0.))
     frame=frames[len(frames)//2];height,width=frame.shape[:2]
