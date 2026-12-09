@@ -182,7 +182,7 @@ def choose_region(frames,ocr_text):
         visual_ok,visual_features=_visual_slide_evidence(crop)
         if visual_ok:pending.append((c,crop,visual_features))
     texts=ocr_text([item[1] for item in pending]) if pending else []
-    best=None
+    best=None;full_candidate=None
     for (c,crop,visual_features),text in zip(pending,texts):
         _,x1,y1,x2,y2,mv,ed=c
         evidence=ocr_evidence(text)
@@ -207,7 +207,7 @@ def choose_region(frames,ocr_text):
             'crop':(x1/GRID_COLS,y1/GRID_ROWS,x2/GRID_COLS,y2/GRID_ROWS),
             'score':float(score),'motion':float(mv),'edge':float(ed),
             'characters':evidence['characters'],'words':evidence['words'],
-            'lines':evidence['lines'],'long_lines':evidence['long_lines'],
+            'lines':evidence['lines'],'long_lines':evidence['long_lines'],'content_lines':evidence['content_lines'],
             'ui_hits':evidence['strong_ui']+evidence['moderate_ui'],
             'strong_ui':evidence['strong_ui'],'moderate_ui':evidence['moderate_ui'],
             'chat_signature':evidence['chat_signature'],
@@ -216,7 +216,15 @@ def choose_region(frames,ocr_text):
             'visual_saturation':visual_features['saturation'],
             'visual_x_coverage':visual_features['x_coverage'],
         }
+        if is_full:full_candidate=result
         if best is None or score>best['score']:best=result
+    # A genuinely full-screen slide should not be trimmed merely because a
+    # smaller crop has slightly denser OCR. Full-frame is safe only without
+    # meeting/browser UI and with several coherent text lines.
+    if (full_candidate is not None and full_candidate['strong_ui']==0
+            and full_candidate['moderate_ui']==0 and not full_candidate['chat_signature']
+            and full_candidate['content_lines']>=3 and full_candidate['long_lines']>=1):
+        best=full_candidate
     if best is None or best['score']<.52:return None
     return best
 
