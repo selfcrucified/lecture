@@ -11,7 +11,7 @@ from PIL import Image
 from glossary import whisper_hints, load_glossary, terms_for_window
 from slide_detection import choose_region, smooth_region, extract_region
 
-VERSION='1.5'
+VERSION='1.6'
 cv2.setNumThreads(2)
 CHUNK=600
 OVERLAP=2
@@ -197,8 +197,8 @@ def ocr_candidate_batch(crops,out,stop,exe,langs):
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
 REGION_WINDOW=15.0
-REGION_VERSION=2
-SLIDE_DETECTOR_VERSION=2
+REGION_VERSION=3
+SLIDE_DETECTOR_VERSION=3
 REGION_SAMPLE=1.5
 
 def slide_text_is_valid(text,confidence):
