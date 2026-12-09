@@ -46,6 +46,8 @@ class Tests(unittest.TestCase):
         with (out/'slides.csv').open(encoding='utf-8-sig') as f:self.assertEqual(len(list(csv.reader(f,delimiter=';'))),1)
     def test_motion_aware_extractor_and_manual_mode(self):
         np=__import__('numpy')
+        font_path=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arial.ttf' if os.name=='nt' else Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+        font=ImageFont.truetype(str(font_path),16) if font_path.is_file() else ImageFont.load_default()
         for side in ('left','right'):
             def frame_at(position):
                 image=Image.new('RGB',(640,360),(35,42,52));draw=ImageDraw.Draw(image)
@@ -298,9 +300,9 @@ class Tests(unittest.TestCase):
                 other_x=630 if side=='left' else 8
                 draw.rectangle((marker_x,8,marker_x+5,350),fill=(0,255,0))
                 draw.rectangle((other_x,8,other_x+5,350),fill=(255,0,0))
-                draw.text((x+18,22),'LECTURE: FISH BIOLOGY',fill=(15,25,35))
+                draw.text((x+18,22),'LECTURE: FISH BIOLOGY',font=font,fill=(15,25,35))
                 for j,y in enumerate((82,132,182,232,282)):
-                    draw.text((x+22,y),f'{j+1}. Salmo salar and aquaculture',fill=(15,25,35))
+                    draw.text((x+22,y),f'{j+1}. Salmo salar and aquaculture',font=font,fill=(15,25,35))
                 # Simulate a moving webcam speaker on the opposite side.
                 cx=(430+i*9) if side=='left' else (210-i*9)
                 draw.ellipse((cx-35,105,cx+35,175),fill=(190,145,115))
