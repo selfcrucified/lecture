@@ -232,7 +232,8 @@ def choose_region(frames,ocr_text):
     ))
     if (full_candidate is not None and full_visual
             and full_candidate['strong_ui']==0 and full_candidate['moderate_ui']==0
-            and not full_candidate['chat_signature'] and full_candidate['content_lines']>=2\n            and full_candidate['characters']>=40):
+            and not full_candidate['chat_signature'] and full_candidate['content_lines']>=2
+            and full_candidate['characters']>=40):
         best=full_candidate
     if best is None or best['score']<.52:return None
     return best
