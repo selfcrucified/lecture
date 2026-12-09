@@ -49,6 +49,7 @@ _MODERATE_UI_PATTERNS=(
     r'\bparticipants?\b',r'\bучастники\b',r'\bmute\b',r'\bunmute\b',
     r'\bмикрофон\b',r'\bкамера\b',r'\bshare\s+screen\b',
     r'\bподелиться\s+экраном\b',r'\bnvidia\b',r'\bгалерея\b',
+    r'\bличные\b',r'\bвопросы\b',r'\bобщий\b',r'\bсообщение\b',r'\bзапись\b',
 )
 
 def ocr_evidence(text):
