@@ -234,12 +234,14 @@ class Tests(unittest.TestCase):
 
     def test_fullscreen_slide_keeps_full_slide_bounds(self):
         np=__import__('numpy')
+        font_path=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arial.ttf' if os.name=='nt' else Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+        font=ImageFont.truetype(str(font_path),18) if font_path.is_file() else ImageFont.load_default()
         frames=[]
         for _ in range(5):
             image=Image.new('RGB',(640,360),(248,248,244));draw=ImageDraw.Draw(image)
-            draw.text((24,20),'LECTURE: FISH BIOLOGY',fill=(10,15,20))
+            draw.text((24,20),'LECTURE: FISH BIOLOGY',font=font,fill=(10,15,20))
             for j,y in enumerate((72,116,160,204,248,292)):
-                draw.text((24,y),f'{j+1}. Salmo salar and aquaculture research',fill=(10,15,20))
+                draw.text((24,y),f'{j+1}. Salmo salar and aquaculture research',font=font,fill=(10,15,20))
             frames.append(np.array(image))
         def ocr(crops):
             out=[]
