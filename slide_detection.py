@@ -321,10 +321,15 @@ def detect_presentation(frame,previous_frame=None):
         if area<.10:continue
         roi=frame[y:y+rh,x:x+rw];confidence,features=_score(roi)
         if not _has_text(features):continue
+        visual_ok,visual_features=_visual_slide_evidence(roi)
+        if not visual_ok:continue
         movement=_motion_fraction(motion,(x,y,rw,rh),frame.shape)
         penalty=.32*min(movement/.12,1.)
         spread=features.get('x_coverage',0.)
-        score=confidence+.08*spread-.04*np.sqrt(area)-penalty
+        centered=1-abs((x+rw/2)/w-.5)/.5
+        visual_bonus=(.10*min(visual_features['bright']/.35,1.)
+                      -.10*visual_features['saturation']+.05*centered)
+        score=confidence+.08*spread-.04*np.sqrt(area)-penalty+visual_bonus
         if best is None or score>best[0]:
             best=(score,roi.copy(),(x/w,y/h,(x+rw)/w,(y+rh)/h),confidence,{**features,'motion':movement,'score':float(score)})
     if best is None:return None
