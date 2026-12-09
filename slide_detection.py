@@ -16,7 +16,7 @@ MIN_AREA=.12
 MIN_CHARS=22
 MIN_WORDS=4
 MIN_LINES=2
-MIN_SCORE=.54
+MIN_SCORE=.52
 
 def _rect_mean(integral,x1,y1,x2,y2):
     area=(x2-x1)*(y2-y1)
@@ -52,7 +52,7 @@ _MODERATE_UI_PATTERNS=(
 )
 
 def ocr_evidence(text):
-    """Estimate whether OCR looks like teaching material or conferencing/browser chrome."""
+    """Estimate whether OCR is coherent lecture content or conferencing/browser UI."""
     normalized=re.sub(r'\s+',' ',str(text).lower().replace('ё','е')).strip()
     lines=[re.sub(r'\s+',' ',line).strip() for line in str(text).splitlines() if line.strip()]
     words=re.findall(r'[^\W_]{2,}',normalized,flags=re.UNICODE)
@@ -64,29 +64,60 @@ def ocr_evidence(text):
     moderate=sum(bool(re.search(p,normalized,flags=re.UNICODE)) for p in _MODERATE_UI_PATTERNS)
     time_hits=len(re.findall(r'\b\d{1,2}[:.]\d{2}\b',normalized))
     url_hits=len(re.findall(r'https?://|www\.',normalized))
-    short_ratio=sum(1 for ws in line_words if len(ws)<=3)/max(1,len(line_words))
     name_lines={}
     for line,ws in zip(lines,line_words):
-        if 2<=len(ws)<=4 and all(word[:1].isupper() for word in re.findall(r'[^\W_]+',line,flags=re.UNICODE)):
+        raw_words=re.findall(r'[^\W_]+',line,flags=re.UNICODE)
+        if 2<=len(ws)<=4 and len(raw_words)>=2 and all(word[:1].isupper() for word in raw_words):
             key=' '.join(ws).lower()
             name_lines[key]=name_lines.get(key,0)+1
     repeated_names=sum(1 for count in name_lines.values() if count>=2)
-    chat_signature=repeated_names>=1 and short_ratio>=.65 and long_lines<3
-    interface_only=(strong>=2 and long_lines<4) or (strong>=1 and moderate>=2 and long_lines<4) or chat_signature
+    chat_signature=(repeated_names>=2 or (repeated_names>=1 and time_hits>=1))
+    interface_only=(
+        strong>=2
+        or (strong>=1 and long_lines<3)
+        or (moderate>=3 and long_lines<4)
+        or chat_signature
+    )
     base_valid=chars>=MIN_CHARS and len(words)>=MIN_WORDS and len(lines)>=MIN_LINES
-    penalty=min(.52,strong*.13+moderate*.035+min(time_hits,6)*.012+min(url_hits,2)*.025)
-    content_bonus=.10*min(long_lines/4,1.)+.035*min(content_lines/6,1.)
+    penalty=min(.90,strong*.30+moderate*.08+min(time_hits,8)*.025+min(url_hits,3)*.04+(.22 if chat_signature else 0))
+    content_bonus=.12*min(long_lines/4,1.)+.04*min(content_lines/6,1.)
     return {
         'eligible':bool(base_valid and not interface_only),
         'characters':chars,'words':len(words),'lines':len(lines),
-        'long_lines':long_lines,'content_lines':content_lines,'short_ratio':float(short_ratio),'repeated_names':repeated_names,'chat_signature':bool(chat_signature),
+        'long_lines':long_lines,'content_lines':content_lines,
+        'repeated_names':repeated_names,'chat_signature':bool(chat_signature),
         'strong_ui':strong,'moderate_ui':moderate,'time_hits':time_hits,
         'ui_penalty':float(penalty),'content_bonus':float(content_bonus),
         'interface_only':bool(interface_only),
     }
 
+def _visual_slide_evidence(crop):
+    """Reject dark chat/video panels before OCR; retain bright and dark slide layouts."""
+    _,features=_score(crop)
+    hsv=cv2.cvtColor(crop,cv2.COLOR_RGB2HSV)
+    gray=cv2.cvtColor(crop,cv2.COLOR_RGB2GRAY)
+    bright=float(np.mean(gray>140))
+    saturation=float(np.mean(hsv[:,:,1]>80))
+    layout=(
+        features.get('components',0)>=12
+        and features.get('rows',0)>=5
+        and features.get('x_coverage',0.)>=.30
+        and features.get('edge_density',0.)>=.035
+    )
+    paper_like=bright>=.16 and saturation<=.48
+    dark_slide=(
+        bright>=.07 and saturation<=.30
+        and features.get('components',0)>=28
+        and features.get('rows',0)>=7
+        and features.get('edge_density',0.)>=.085
+    )
+    return bool(layout and (paper_like or dark_slide)),{
+        **features,'bright':bright,'saturation':saturation,
+        'paper_like':bool(paper_like),'dark_slide':bool(dark_slide),
+    }
+
 def choose_region(frames,ocr_text):
-    """Return the best presentation crop, rejecting chat/browser chrome."""
+    """Find a text-bearing presentation stage, not the surrounding meeting UI."""
     if len(frames)<3:return None
     small=[cv2.resize(f,SMALL_SIZE,interpolation=cv2.INTER_AREA) for f in frames]
     gray=[cv2.cvtColor(f,cv2.COLOR_RGB2GRAY) for f in small]
@@ -121,23 +152,22 @@ def choose_region(frames,ocr_text):
             if all(_iou(box,(b[1],b[2],b[3],b[4]))<.78 for b in selected):
                 selected.append(c);added+=1
                 if added>=limit:break
-    # Preserve strongest global candidates, then reserve candidates from
-    # each horizontal zone so a static left chat panel cannot crowd out a
-    # genuine shared window on the right or in the center.
-    add_group(candidates,8)
+    # The central stage is where most meeting apps place shared content.
+    # Keep shifted alternatives for layouts with a left- or right-aligned share.
+    for x1,y1,x2,y2 in ((4,2,20,16),(1,2,17,16),(7,2,23,16)):
+        selected.append((1.0,x1,y1,x2,y2,
+                         _rect_mean(mi,x1,y1,x2,y2),
+                         _rect_mean(ei,x1,y1,x2,y2)))
+    add_group(candidates,6)
     for predicate,limit in (
-        (lambda cx:.28<=cx<=.72,6),
-        (lambda cx:cx>.55,8),
-        (lambda cx:cx<.45,4),
+        (lambda cx:.28<=cx<=.72,4),
+        (lambda cx:cx>.55,4),
+        (lambda cx:cx<.45,3),
     ):
         group=[c for c in candidates if predicate((c[1]+c[3])/(2*GRID_COLS))]
         add_group(group,limit)
-    # Explicitly reserve crops that reach the left/right frame edge. This
-    # catches shared windows that occupy a whole side while excluding the
-    # opposite chat/camera column from the OCR candidate.
-    add_group([c for c in candidates if c[1]==0 and c[3]<=16],5)
-    add_group([c for c in candidates if c[3]==GRID_COLS and c[1]>=9],5)
-    # Full-screen presentations remain supported, but must compete on OCR.
+    add_group([c for c in candidates if c[1]==0 and c[3]<=16],2)
+    add_group([c for c in candidates if c[3]==GRID_COLS and c[1]>=9],2)
     selected.append((0.,0,0,GRID_COLS,GRID_ROWS,0.,0.))
     frame=frames[len(frames)//2];height,width=frame.shape[:2]
     pending=[]
@@ -146,20 +176,31 @@ def choose_region(frames,ocr_text):
         x0=round(x1/GRID_COLS*width);x3=round(x2/GRID_COLS*width)
         y0=round(y1/GRID_ROWS*height);y3=round(y2/GRID_ROWS*height)
         crop=frame[y0:y3,x0:x3]
-        if crop.size:pending.append((c,crop))
+        if not crop.size:continue
+        visual_ok,visual_features=_visual_slide_evidence(crop)
+        if visual_ok:pending.append((c,crop,visual_features))
     texts=ocr_text([item[1] for item in pending]) if pending else []
-    best=None;full_candidate=None
-    for (c,crop),text in zip(pending,texts):
+    best=None
+    for (c,crop,visual_features),text in zip(pending,texts):
         _,x1,y1,x2,y2,mv,ed=c
         evidence=ocr_evidence(text)
         if not evidence['eligible']:continue
+        is_full=x1==0 and y1==0 and x2==GRID_COLS and y2==GRID_ROWS
+        if is_full and (evidence['strong_ui'] or evidence['moderate_ui']>=2 or evidence['chat_signature']):
+            continue
         area=((x2-x1)*(y2-y1))/(GRID_COLS*GRID_ROWS)
         text_score=.65*min(evidence['characters']/100,1)+.35*min(evidence['words']/14,1)
         stability=1-min(mv/.20,1);edge=min(ed/.13,1)
         text_density=min(evidence['characters']/max(1,area*160),1.)
-        score=(.30*stability+.09*edge+.15*text_score+.10*text_density
-               +.18*min(area/.55,1)
-               +evidence['content_bonus']-evidence['ui_penalty'])
+        centered=1-abs(((x1+x2)/(2*GRID_COLS))-.5)/.5
+        visual_bonus=(
+            .08*min(visual_features['x_coverage']/.70,1.)
+            +.08*min(visual_features['bright']/.35,1.)
+            -.10*visual_features['saturation']
+        )
+        score=(.22*stability+.06*edge+.12*text_score+.08*text_density
+               +.14*min(area/.55,1.)+.08*evidence['content_bonus']
+               +visual_bonus+.04*centered-evidence['ui_penalty'])
         result={
             'crop':(x1/GRID_COLS,y1/GRID_ROWS,x2/GRID_COLS,y2/GRID_ROWS),
             'score':float(score),'motion':float(mv),'edge':float(ed),
@@ -167,21 +208,14 @@ def choose_region(frames,ocr_text):
             'lines':evidence['lines'],'long_lines':evidence['long_lines'],
             'ui_hits':evidence['strong_ui']+evidence['moderate_ui'],
             'strong_ui':evidence['strong_ui'],'moderate_ui':evidence['moderate_ui'],
+            'chat_signature':evidence['chat_signature'],
             'ui_penalty':evidence['ui_penalty'],'text_density':float(text_density),
+            'visual_bright':visual_features['bright'],
+            'visual_saturation':visual_features['saturation'],
+            'visual_x_coverage':visual_features['x_coverage'],
         }
-        if x1==0 and y1==0 and x2==GRID_COLS and y2==GRID_ROWS:
-            full_candidate=result
         if best is None or score>best['score']:best=result
-    # When the whole frame itself contains coherent lecture text and no
-    # conferencing UI, keep it rather than trimming to a dense text fragment.
-    # This is especially important for genuine full-screen slides.
-    if best is not None and full_candidate is not None:
-        comparable=(full_candidate['characters']>=best['characters']*.65
-                    and full_candidate['long_lines']>=max(1,best['long_lines']-1))
-        if (full_candidate['score']>=MIN_SCORE and full_candidate['strong_ui']==0
-                and full_candidate['moderate_ui']<=1 and comparable):
-            best=full_candidate
-    if best is None or best['score']<MIN_SCORE:return None
+    if best is None or best['score']<.52:return None
     return best
 
 def smooth_region(previous,current):
