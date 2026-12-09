@@ -55,7 +55,7 @@ def main():
     assert any(item.get('crop') for item in region_map['regions']),region_map
     with (out/'slides.csv').open(encoding='utf-8-sig',newline='') as f:
         slide_rows=list(csv.DictReader(f,delimiter=';'))
-    assert slide_rows and float(slide_rows[0]['width'])*float(slide_rows[0]['height'])>=.24,slide_rows
+    assert slide_rows and float(slide_rows[0]['width'])*float(slide_rows[0]['height'])>=.80,slide_rows
     print('Frozen GUI, OCR, FFmpeg, isolated Whisper and results verified.')
 
 if __name__=='__main__':main()
