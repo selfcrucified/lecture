@@ -156,7 +156,7 @@ def choose_region(frames,ocr_text):
                 if added>=limit:break
     # The central stage is where most meeting apps place shared content.
     # Keep shifted alternatives for layouts with a left- or right-aligned share.
-    for x1,y1,x2,y2 in ((4,2,20,16),(1,2,17,16),(7,2,23,16)):
+    for x1,y1,x2,y2 in ((4,2,20,16),(1,2,17,16),(7,2,23,16),(0,2,16,16),(8,2,24,16)):
         selected.append((1.0,x1,y1,x2,y2,
                          _rect_mean(mi,x1,y1,x2,y2),
                          _rect_mean(ei,x1,y1,x2,y2)))
