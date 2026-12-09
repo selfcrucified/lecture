@@ -180,7 +180,10 @@ def choose_region(frames,ocr_text):
         crop=frame[y0:y3,x0:x3]
         if not crop.size:continue
         visual_ok,visual_features=_visual_slide_evidence(crop)
-        if visual_ok:pending.append((c,crop,visual_features))
+        is_full=x1==0 and y1==0 and x2==GRID_COLS and y2==GRID_ROWS
+        # Always OCR the full frame once: a legitimate full-screen slide may
+        # have sparse text and fail the regional visual gate.
+        if visual_ok or is_full:pending.append((c,crop,visual_features))
     texts=ocr_text([item[1] for item in pending]) if pending else []
     best=None;full_candidate=None
     for (c,crop,visual_features),text in zip(pending,texts):
@@ -229,7 +232,7 @@ def choose_region(frames,ocr_text):
     ))
     if (full_candidate is not None and full_visual
             and full_candidate['strong_ui']==0 and full_candidate['moderate_ui']==0
-            and not full_candidate['chat_signature'] and full_candidate['content_lines']>=3):
+            and not full_candidate['chat_signature'] and full_candidate['content_lines']>=2\n            and full_candidate['characters']>=40):
         best=full_candidate
     if best is None or best['score']<.52:return None
     return best
