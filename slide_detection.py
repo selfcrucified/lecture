@@ -100,17 +100,18 @@ def _visual_slide_evidence(crop):
     bright=float(np.mean(gray>140))
     saturation=float(np.mean(hsv[:,:,1]>80))
     layout=(
-        features.get('components',0)>=12
-        and features.get('rows',0)>=5
-        and features.get('x_coverage',0.)>=.30
-        and features.get('edge_density',0.)>=.035
+        features.get('components',0)>=7
+        and features.get('rows',0)>=3
+        and features.get('x_coverage',0.)>=.20
+        and features.get('edge_density',0.)>=.02
     )
     paper_like=bright>=.16 and saturation<=.48
     dark_slide=(
-        bright>=.07 and saturation<=.30
-        and features.get('components',0)>=28
-        and features.get('rows',0)>=7
-        and features.get('edge_density',0.)>=.085
+        bright>=.05 and saturation<=.30
+        and features.get('components',0)>=14
+        and features.get('rows',0)>=5
+        and features.get('x_coverage',0.)>=.40
+        and features.get('edge_density',0.)>=.06
     )
     return bool(layout and (paper_like or dark_slide)),{
         **features,'bright':bright,'saturation':saturation,
