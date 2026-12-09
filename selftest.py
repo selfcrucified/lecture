@@ -118,6 +118,15 @@ class Tests(unittest.TestCase):
 Нет
 Да"""
         self.assertFalse(slide_detection.ocr_evidence(mixed)['eligible'])
+        single_marker_chat="""Контур Tonk
+Гистология и эмбриология рыб
+Чат
+Общий Вопросы Личные
+Сегодня
+Райков Георгий Олегович
+13:01
+день добрый"""
+        self.assertFalse(slide_detection.ocr_evidence(single_marker_chat)['eligible'])
         repeated_chat="""Райков Георгий Олегович
 Ермолина Софья
 Райков Георгий Олегович
@@ -170,6 +179,59 @@ class Tests(unittest.TestCase):
         self.assertGreaterEqual(x1,.20)
         self.assertGreater(x2,.90)
         self.assertGreaterEqual(found['score'],slide_detection.MIN_SCORE)
+    def test_kontur_layout_selects_shared_slide_not_chat_or_webcam(self):
+        np=__import__('numpy')
+        font_path=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arial.ttf' if os.name=='nt' else Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+        font=ImageFont.truetype(str(font_path),22) if font_path.is_file() else ImageFont.load_default()
+        frames=[]
+        for _ in range(5):
+            image=Image.new('RGB',(960,540),(25,29,37));draw=ImageDraw.Draw(image)
+            draw.rectangle((0,0,960,38),fill=(42,45,52))
+            draw.rectangle((0,38,148,520),fill=(52,56,64))
+            draw.rectangle((830,38,959,520),fill=(35,38,45))
+            draw.rectangle((78,250,88,260),fill=(255,0,0))
+            draw.rectangle((888,250,898,260),fill=(0,0,255))
+            draw.rectangle((160,58,820,505),fill=(12,14,18))
+            draw.rectangle((170,82,810,485),fill=(248,248,242),outline=(5,8,12),width=4)
+            draw.rectangle((780,90,788,470),fill=(0,255,0))
+            draw.text((205,105),'LECTURE: FISH HISTOLOGY',font=font,fill=(12,18,24))
+            for j,y in enumerate((170,220,270,320,370,420)):
+                draw.text((205,y),f'{j+1}. Scientific lecture content and aquaculture',font=font,fill=(12,18,24))
+            frames.append(np.array(image))
+        def ocr(crops):
+            out=[]
+            for crop in crops:
+                red=((crop[:,:,0]>220)&(crop[:,:,1]<40)&(crop[:,:,2]<40)).any()
+                green=((crop[:,:,1]>220)&(crop[:,:,0]<40)&(crop[:,:,2]<40)).any()
+                blue=((crop[:,:,2]>220)&(crop[:,:,0]<40)&(crop[:,:,1]<40)).any()
+                if green and not red and not blue:
+                    out.append('LECTURE FISH HISTOLOGY\nScientific lecture content and aquaculture\nFish tissues and cell structure\nMorphology and physiology\nScientific terminology')
+                elif red or blue:
+                    out.append('Контур Tonk\nЧат\nОбщий Вопросы Личные\nУчастники\nРайков Георгий Олегович\n13:01\nОтправить сообщение')
+                else:
+                    out.append('')
+            return out
+        found=slide_detection.choose_region(frames,ocr)
+        self.assertIsNotNone(found)
+        x1,y1,x2,y2=found['crop']
+        self.assertGreaterEqual(x1,.12)
+        self.assertLessEqual(x1,.22)
+        self.assertGreaterEqual(x2,.78)
+        self.assertLessEqual(x2,.88)
+        self.assertEqual(found['strong_ui'],0)
+        webcam=[]
+        for i in range(5):
+            image=Image.new('RGB',(960,540),(25,29,37));draw=ImageDraw.Draw(image)
+            draw.rectangle((0,0,960,38),fill=(42,45,52))
+            draw.rectangle((0,38,148,520),fill=(52,56,64))
+            draw.rectangle((830,38,959,520),fill=(35,38,45))
+            draw.rectangle((78,250,88,260),fill=(255,0,0))
+            draw.rectangle((888,250,898,260),fill=(0,0,255))
+            draw.rectangle((160,58,820,505),fill=(15,35,55))
+            draw.ellipse((360+i*3,150,600+i*3,410),fill=(45,95,145))
+            webcam.append(np.array(image))
+        self.assertIsNone(slide_detection.choose_region(webcam,ocr))
+
     def test_fullscreen_slide_keeps_full_slide_bounds(self):
         np=__import__('numpy')
         frames=[]
