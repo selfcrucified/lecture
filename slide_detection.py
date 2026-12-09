@@ -221,9 +221,15 @@ def choose_region(frames,ocr_text):
     # A genuinely full-screen slide should not be trimmed merely because a
     # smaller crop has slightly denser OCR. Full-frame is safe only without
     # meeting/browser UI and with several coherent text lines.
-    if (full_candidate is not None and full_candidate['strong_ui']==0
-            and full_candidate['moderate_ui']==0 and not full_candidate['chat_signature']
-            and full_candidate['content_lines']>=3 and full_candidate['long_lines']>=1):
+    full_visual=(full_candidate is not None and (
+        full_candidate['visual_bright']>=.40
+        or (full_candidate['visual_bright']>=.07
+            and full_candidate['visual_saturation']<=.30
+            and full_candidate['visual_x_coverage']>=.70)
+    ))
+    if (full_candidate is not None and full_visual
+            and full_candidate['strong_ui']==0 and full_candidate['moderate_ui']==0
+            and not full_candidate['chat_signature'] and full_candidate['content_lines']>=3):
         best=full_candidate
     if best is None or best['score']<.52:return None
     return best
