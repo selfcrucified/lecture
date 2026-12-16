@@ -12,7 +12,9 @@ from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_ter
 from batch import run_batch
 from ai_export import export_zip, available_materials
 
-BG='#151515'; FG='#ededed'; MUTED='#a0a0a0'; PANEL='#232323'; BLUE='#db454c'
+# BLACK ICE Color Standard 1.0
+BG='#050505'; FG='#F5F5F5'; MUTED='#C4C4C4'; PANEL='#111111'
+ACCENT='#DC646E'; PRIMARY='#9D404A'; PRIMARY_HOVER='#AC4953'; HOVER='#252525'; RAISED='#202020'; BORDER='#343434'; INFO='#9BBCF5'
 
 class App:
     def __init__(self,root):
@@ -23,13 +25,13 @@ class App:
         self.glossary_profile=tk.StringVar(value=AUTO); self.custom_glossary=''; self.lecture_context=''
         try:self.glossary_data=load_glossary()
         except (OSError,ValueError):self.glossary_data={};self.glossary_profile.set(OFF)
-        style=ttk.Style(); style.theme_use('clam'); style.configure('.',background=BG,foreground=FG,fieldbackground=PANEL,font=('Segoe UI',10)); style.configure('TEntry',insertcolor=FG); style.configure('TCombobox',fieldbackground=PANEL,selectbackground=PANEL,selectforeground=FG,arrowcolor=FG); style.map('TCombobox',fieldbackground=[('readonly',PANEL)],foreground=[('readonly',FG)]); style.configure('TButton',background=PANEL,foreground=FG,padding=(10,7)); style.map('TButton',background=[('active','#363636'),('disabled','#202020')]); style.configure('Accent.TButton',background=BLUE,foreground='white',font=('Segoe UI',11,'bold')); style.map('Accent.TButton',background=[('active','#ed6269'),('disabled','#343d4b')]); style.configure('TCheckbutton',background=BG,foreground=FG); style.configure('Horizontal.TProgressbar',troughcolor=PANEL,background=BLUE,bordercolor=PANEL,lightcolor=BLUE,darkcolor=BLUE)
+        style=ttk.Style(); style.theme_use('clam'); style.configure('.',background=BG,foreground=FG,fieldbackground=PANEL,font=('Segoe UI',10)); style.configure('TEntry',insertcolor=FG); style.configure('TCombobox',fieldbackground=PANEL,selectbackground=PANEL,selectforeground=FG,arrowcolor=FG); style.map('TCombobox',fieldbackground=[('readonly',PANEL)],foreground=[('readonly',FG)]); style.configure('TButton',background=PANEL,foreground=FG,padding=(10,7)); style.map('TButton',background=[('active',HOVER),('disabled',RAISED)]); style.configure('Accent.TButton',background=PRIMARY,foreground='white',font=('Segoe UI',11,'bold')); style.map('Accent.TButton',background=[('active',PRIMARY_HOVER),('disabled',BORDER)]); style.configure('TCheckbutton',background=BG,foreground=FG); style.configure('Horizontal.TProgressbar',troughcolor=PANEL,background=ACCENT,bordercolor=PANEL,lightcolor=ACCENT,darkcolor=ACCENT)
         root.option_add('*TCombobox*Listbox.background',PANEL); root.option_add('*TCombobox*Listbox.foreground',FG)
         main=ttk.Frame(root,padding=22); main.pack(fill='both',expand=True); main.columnconfigure(0,weight=1); main.rowconfigure(5,weight=1)
         head=ttk.Frame(main);head.grid(row=0,column=0,sticky='ew',pady=(0,18));head.columnconfigure(0,weight=1)
         brand=tk.Frame(head,bg=BG);brand.grid(row=0,column=0,sticky='w')
         tk.Label(brand,text='LECTURE',font=('Segoe UI',27,'bold'),fg=FG,bg=BG,padx=0,pady=0).pack(side='left')
-        tk.Label(brand,text='.',font=('Segoe UI',27,'bold'),fg=BLUE,bg=BG,padx=0,pady=0).pack(side='left')
+        tk.Label(brand,text='.',font=('Segoe UI',27,'bold'),fg=ACCENT,bg=BG,padx=0,pady=0).pack(side='left')
         ttk.Label(head,text='v'+VERSION,foreground=MUTED).grid(row=0,column=1,sticky='e')
         ttk.Label(head,text='Локальный обработчик видеолекций',foreground=MUTED).grid(row=1,column=0,sticky='w')
         ttk.Label(head,textvariable=self.ocr_status,foreground=MUTED).grid(row=1,column=1,sticky='e')
@@ -154,7 +156,7 @@ class App:
         ttk.Label(panel,text='Очередь лекций',font=('Segoe UI',16,'bold')).grid(row=0,column=0,columnspan=2,sticky='w')
         ttk.Label(panel,text='Файлы выполняются по порядку. Настройки и папка результата общие.',foreground=MUTED,wraplength=600).grid(row=1,column=0,columnspan=2,sticky='w',pady=(4,12))
         files=list(self.batch_files or ([self.video.get()] if self.video.get() else []))
-        items=tk.Listbox(panel,selectmode='extended',bg=PANEL,fg=FG,selectbackground=BLUE,selectforeground='white',relief='flat',exportselection=False)
+        items=tk.Listbox(panel,selectmode='extended',bg=PANEL,fg=FG,selectbackground=PRIMARY,selectforeground='white',relief='flat',exportselection=False)
         items.grid(row=2,column=0,sticky='nsew');scroll=ttk.Scrollbar(panel,command=items.yview);scroll.grid(row=2,column=1,sticky='ns');items.configure(yscrollcommand=scroll.set)
         def refresh(indices=()):
             items.delete(0,'end')
@@ -198,7 +200,7 @@ class App:
         if self.worker and self.worker.is_alive():return
         top=tk.Toplevel(self.root); top.title('Область презентации'); top.configure(bg=BG); top.transient(self.root); top.grab_set(); top.geometry('850x660'); top.minsize(540,420)
         bar=ttk.Frame(top,padding=8); bar.pack(fill='x'); ttk.Label(bar,text='Кадр на секунде:').pack(side='left'); sec=tk.StringVar(value='0'); ttk.Entry(bar,textvariable=sec,width=9).pack(side='left',padx=6)
-        cv=tk.Canvas(top,bg='#101010',highlightthickness=0); cv.pack(fill='both',expand=True,padx=8,pady=4)
+        cv=tk.Canvas(top,bg=PANEL,highlightthickness=0); cv.pack(fill='both',expand=True,padx=8,pady=4)
         foot=ttk.Frame(top,padding=8); foot.pack(fill='x'); ttk.Label(foot,text='По умолчанию поиск по всему кадру. Для сложных записей можно обвести слайд вручную.').pack(side='left')
         current={'image':None,'photo':None,'bounds':None,'start':None,'rect':None,'crop':self.crop}
         def draw(_=None):
@@ -206,7 +208,7 @@ class App:
             if im is None:return
             w,h=im.size; scale=min(max(1,cv.winfo_width()-4)/w,max(1,cv.winfo_height()-4)/h); nw,nh=max(1,int(w*scale)),max(1,int(h*scale)); x=(cv.winfo_width()-nw)/2; y=(cv.winfo_height()-nh)/2
             current['photo']=ImageTk.PhotoImage(im.resize((nw,nh))); cv.delete('all'); cv.create_image(x,y,anchor='nw',image=current['photo']); current['bounds']=(x,y,nw,nh)
-            a,b,c,d=current['crop']; current['rect']=cv.create_rectangle(x+a*nw,y+b*nh,x+c*nw,y+d*nh,outline='#58a6ff',width=3)
+            a,b,c,d=current['crop']; current['rect']=cv.create_rectangle(x+a*nw,y+b*nh,x+c*nw,y+d*nh,outline=INFO,width=3)
         def load():
             try: current['image']=preview(p,float(sec.get().replace(',','.'))); draw()
             except Exception as e: messagebox.showerror('Кадр',str(e),parent=top)
