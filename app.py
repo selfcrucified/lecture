@@ -19,6 +19,12 @@ ACCENT='#DC646E'; PRIMARY='#9D404A'; PRIMARY_HOVER='#AC4953'; HOVER='#252525'; R
 class App:
     def __init__(self,root):
         self.root=root; root.title('LECTURE.  /  '+VERSION); root.geometry('820x690'); root.minsize(690,570); root.configure(bg=BG)
+        # Black Ice app icon, both source and PyInstaller layouts.
+        try:
+            icon_dir=Path(__file__).resolve().parent
+            if os.name=='nt':root.iconbitmap(default=str(icon_dir/'lecture-icon.ico'))
+            else:root.iconphoto(True,tk.PhotoImage(file=str(icon_dir/'lecture-icon.png')))
+        except (OSError,tk.TclError):pass
         self.events=queue.Queue(); self.worker=None; self.stop=threading.Event(); self.last_out=None; self.crop=(0.,0.,1.,1.); self.closing=False
         self.video=tk.StringVar(value=sys.argv[1] if len(sys.argv)>1 else ''); self.dest=tk.StringVar(); self.croptext=tk.StringVar(value='Авто: поиск презентации по кадру'); self.model=tk.StringVar(value='small'); self.local=tk.StringVar(); self.language=tk.StringVar(value='Русский'); self.device=tk.StringVar(value='CPU (без видеокарты)'); self.sensitivity=tk.StringVar(value='Обычная'); self.interval=tk.StringVar(value='1'); self.stable=tk.StringVar(value='2'); self.res=tk.StringVar(value='1920'); self.slides=tk.BooleanVar(value=True); self.audio=tk.BooleanVar(value=True); self.srt=tk.BooleanVar(value=True); self.status=tk.StringVar(value='Выбери видеозапись лекции.'); self.percent=tk.StringVar(value='0%')
         self.ocr_status=tk.StringVar(value='OCR: проверка…'); self.fileinfo=tk.StringVar(value='Файл не выбран'); self.elapsed=tk.StringVar(value=''); self.started=None; self.settings_widgets=[]; self.batch_files=[]; self.export_records=[]

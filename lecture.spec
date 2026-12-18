@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs, copy_metadata
 from pathlib import Path
 
-datas=[('glossary.json','.'),('.ocr/tessdata','.ocr/tessdata')]
+datas=[('glossary.json','.'),('.ocr/tessdata','.ocr/tessdata'),('lecture-icon.png','.'),('lecture-icon.ico','.')]
 binaries=[]
 hiddenimports=[]
 for package in ('faster_whisper','ctranslate2','tokenizers','huggingface_hub','onnxruntime','tesserocr','tkinterdnd2','imageio_ffmpeg'):
@@ -24,6 +24,6 @@ gui=Analysis(['app.py'],**common)
 worker=Analysis(['worker.py'],**common)
 gui_pyz=PYZ(gui.pure)
 worker_pyz=PYZ(worker.pure)
-app=EXE(gui_pyz,gui.scripts,[],exclude_binaries=True,name='LECTURE',console=False,upx=False)
+app=EXE(gui_pyz,gui.scripts,[],exclude_binaries=True,name='LECTURE',console=False,upx=False,icon='lecture-icon.ico')
 child=EXE(worker_pyz,worker.scripts,[],exclude_binaries=True,name='LECTURE-worker',console=True,upx=False)
 coll=COLLECT(app,child,gui.binaries,gui.datas,worker.binaries,worker.datas,strip=False,upx=False,name='LECTURE')
