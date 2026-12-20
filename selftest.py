@@ -61,6 +61,40 @@ class Tests(unittest.TestCase):
         self.assertIsNone(popup_relation(a,b,'scientific physiology of fish','scientific physiology of fish копировать текст'))
         self.assertIsNone(popup_relation(a,np.zeros_like(b),ta,ta+' копировать текст'))
 
+    def test_local_word_dialog_requires_geometry_and_independent_labels(self):
+        from slide_review import local_word_dialog_box, word_save_dialog, suspected_near_duplicate
+        np=core.np
+        a=np.full((270,480,3),255,np.uint8);b=a.copy();b[90:155,110:360]=190
+        text='Scientific classification and biology of fish with detailed comparative anatomical characteristics and measurements'
+        self.assertIsNotNone(local_word_dialog_box(a,b,text,text))
+        changed=b.copy();changed[0:30]=0
+        self.assertIsNone(local_word_dialog_box(a,changed,text,text))
+        self.assertTrue(word_save_dialog('Microsoft Word Вы хотите сокрамить изменения? Не сохранять Отмена'))
+        self.assertFalse(word_save_dialog('Microsoft Word: учебное пособие; отмена действия'))
+        self.assertFalse(word_save_dialog('Сохранить изменения, не сохранять, отмена'))
+        tiny=a.copy();tiny[100:102,100:102]=0
+        self.assertTrue(suspected_near_duplicate(a,tiny,text+' 10',text+' 11'))
+        self.assertFalse(suspected_near_duplicate(a,b,text,text))
+
+    def test_local_word_dialog_review_preserves_unknown_box(self):
+        np=core.np
+        folder=self.base/self._testMethodName;folder.mkdir()
+        a=np.full((270,480,3),255,np.uint8);b=a.copy();b[90:155,110:360]=190
+        text='Scientific classification and biology of fish with detailed comparative anatomical characteristics and measurements'
+        rows=[]
+        for i,arr in enumerate((a,b)):
+            path=folder/f'{i}.jpg';Image.fromarray(arr).save(path,quality=100);rows.append((i,path))
+        for marker,expected in [('Microsoft Word изменения Не сохранять Отмена',1),('Новая учебная схема',2)]:
+            out=folder/str(expected);out.mkdir()
+            def read(exe,langs,path,stop):return marker if path.name=='popup.png' else text
+            with patch.object(core,'ocr_engine',return_value=('fake','rus')),patch.object(core,'slide_ocr',side_effect=read):
+                kept=core.review_slide_candidates(rows,out,threading.Event(),lambda *_:None,lambda _:None)
+            report=core.read_json(out/'slide_review.json')
+            self.assertEqual(len(kept),expected)
+            self.assertEqual(len(report['removed']),2-expected)
+            self.assertEqual(len(report['suspected_occlusions']),expected-1)
+            self.assertTrue(all(path.exists() for _,path in rows))
+
     def test_context_term_correction_keeps_raw_and_ambiguous(self):
         rows=[(10,12,'Красный костный мозг.'),(15,18,'красный постный мост'),(100,103,'эпиталяльная ткань'),
               (200,202,'избыток углекислого гада, дефицит кислорода'),(400,403,'красный постный мост')]

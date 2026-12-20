@@ -91,19 +91,48 @@ def popup_relation(a,b,ta,tb):
     if float((d>24).mean())<=.10:return 'PDF context menu over matching page'
     return None
 
-def suspected_occlusion(a,b,ta,tb):
-    """Flag, but retain, unrecognized rectangular changes. A real annotation
-    or a new inset diagram could otherwise be silently removed."""
-    if text_overlap(ta,tb)<.60:return False
+def occlusion_box(a,b,ta,tb):
+    """Return a suspected local change in signature coordinates, never a deletion decision."""
+    if text_overlap(ta,tb)<.60:return None
     d=cv2.absdiff(a,b).max(axis=2)
     m=(d>24).astype(np.uint8)*255
     pixels=int(np.count_nonzero(m));area=m.size
-    if not .015*area<=pixels<=.13*area:return False
+    if not .015*area<=pixels<=.13*area:return None
     closed=cv2.morphologyEx(m,cv2.MORPH_CLOSE,np.ones((13,13),np.uint8))
     contours,_=cv2.findContours(closed,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:return False
+    if not contours:return None
     c=max(contours,key=cv2.contourArea)
     x,y,w,h=cv2.boundingRect(c)
-    if w<45 or h<28 or w*h>.36*area:return False
-    return (cv2.contourArea(c)/max(1,w*h)>=.72 and
-            np.count_nonzero(m[y:y+h,x:x+w])/max(1,pixels)>=.82)
+    if w<45 or h<28 or w*h>.36*area:return None
+    if (cv2.contourArea(c)/max(1,w*h)>=.72 and
+            np.count_nonzero(m[y:y+h,x:x+w])/max(1,pixels)>=.82):
+        return x,y,w,h
+    return None
+
+
+def suspected_occlusion(a,b,ta,tb):
+    return occlusion_box(a,b,ta,tb) is not None
+
+
+def local_word_dialog_box(a,b,ta,tb):
+    """Only inspect a localized change with a nearly identical underlying page."""
+    box=occlusion_box(a,b,ta,tb)
+    if box is None:return None
+    x,y,w,h=box
+    diff=cv2.absdiff(a,b).max(axis=2)>24
+    outside=int(diff.sum())-int(diff[y:y+h,x:x+w].sum())
+    if outside/diff.size>.0025:return None
+    return box
+
+
+def word_save_dialog(text):
+    """Independent Word title, buttons and save-question evidence; no fuzzy guessing."""
+    t=' '.join(str(text).casefold().replace('ё','е').split())
+    return ('microsoft word' in t and 'не сохранять' in t and 'отмена' in t
+            and ('изменения' in t or ('копия' in t and 'файла' in t)))
+
+
+def suspected_near_duplicate(a,b,ta,tb):
+    """Audit only: very similar adjacent pages rejected by conservative dedup."""
+    return (text_overlap(ta,tb)>=.80 and min(len(tokens(ta)),len(tokens(tb)))>=12
+            and float((cv2.absdiff(a,b).max(axis=2)>24).mean())<=.012)

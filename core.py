@@ -9,7 +9,8 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image
 from glossary import whisper_hints, load_glossary, terms_for_window, correct_transcript_terms
-from slide_review import compare_pages, dialog_text, popup_relation, suspected_occlusion
+from slide_review import (compare_pages, dialog_text, popup_relation, suspected_occlusion,
+                          local_word_dialog_box, word_save_dialog, suspected_near_duplicate)
 from slide_detection import choose_region, smooth_region, extract_region, validate_frame_region
 
 VERSION='1.8'
@@ -353,7 +354,7 @@ def review_slide_candidates(rows,out,stop,progress,log):
     if not exe:return rows
     cache_path=out/'slide_review_ocr.json'
     cache=read_json(cache_path) if cache_path.exists() else {}
-    kept=[];items=[];removed=[];suspects=[];previous=None;failures=0
+    kept=[];items=[];removed=[];suspects=[];near_duplicates=[];previous=None;failures=0
     for i,(t,p) in enumerate(rows):
         check(stop);progress(None,f'Контроль слайдов · {i+1}/{len(rows)}')
         text=cache.get(p.name)
@@ -373,12 +374,32 @@ def review_slide_candidates(rows,out,stop,progress,log):
             removed.append({'file':p.name,'seconds':t,'reason':reason,'duplicate_of':previous[0].name})
             continue
         if previous is not None and suspected_occlusion(previous[1],sig,previous[2],text):
+            box=local_word_dialog_box(previous[1],sig,previous[2],text)
+            if box is not None and not word_save_dialog(previous[2]):
+                try:
+                    x,y,w,h=box
+                    sh,sw=sig.shape[:2]
+                    with Image.open(p) as original, tempfile.TemporaryDirectory(prefix='lecture-popup-') as tmp:
+                        ow,oh=original.size
+                        crop=original.crop((max(0,round((x-3)*ow/sw)),max(0,round((y-3)*oh/sh)),
+                                            min(ow,round((x+w+3)*ow/sw)),min(oh,round((y+h+3)*oh/sh))))
+                        crop=crop.resize((crop.width*2,crop.height*2))
+                        path=Path(tmp)/'popup.png';crop.save(path)
+                        local=slide_ocr(exe,langs,path,stop)
+                    if word_save_dialog(local):
+                        removed.append({'file':p.name,'seconds':t,'reason':'Word save dialog over matching page','duplicate_of':previous[0].name})
+                        continue
+                except Cancelled:raise
+                except Exception as exc:
+                    failures+=1;log(f'Контроль окна слайда {i+1}: OCR недоступен ({exc})')
             suspects.append({'file':p.name,'seconds':t,'reason':'unrecognized local occlusion; retained for review'})
+        if previous is not None and suspected_near_duplicate(previous[1],sig,previous[2],text):
+            near_duplicates.append({'file':p.name,'seconds':t,'compared_to':previous[0].name,'reason':'near-identical page; retained because dedup criteria did not pass'})
         kept.append((t,p));items.append({'file':p.name,'seconds':t,'text':text})
         previous=(p,sig,text)
     check(stop)
     save_json(out/'slide_text.json',{'complete':True,'slides':items})
-    save_json(report,{'version':1,'original_count':len(rows),'kept':[p.name for _,p in kept],'removed':removed,'suspected_occlusions':suspects,'ocr_failures':failures})
+    save_json(report,{'version':1,'original_count':len(rows),'kept':[p.name for _,p in kept],'removed':removed,'suspected_occlusions':suspects,'suspected_duplicates':near_duplicates,'ocr_failures':failures})
     cache_path.unlink(missing_ok=True)
     log(f'Контроль слайдов: {len(kept)} из {len(rows)} сохранено, {len(removed)} дублей/окон исключено.')
     return kept
