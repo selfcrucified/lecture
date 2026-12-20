@@ -34,6 +34,30 @@ class Tests(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
         return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False,auto_detect=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    @unittest.skipUnless(os.name=='nt','Windows sharing violation semantics')
+    def test_atomic_retries_transient_lock(self):
+        target=self.base/'atomic_locked.json'
+        target.write_text('old',encoding='utf-8')
+        original=Path.replace
+        attempts=[]
+        def temporarily_locked(src,dst):
+            attempts.append(src)
+            if len(attempts)<3:raise PermissionError('temporary sharing violation')
+            return original(src,dst)
+        with patch.object(Path,'replace',temporarily_locked),patch('core.time.sleep'):
+            core.atomic(target,'new')
+        self.assertEqual(len(attempts),3)
+        self.assertEqual(target.read_text(encoding='utf-8'),'new')
+        self.assertFalse(target.with_name(target.name+'.tmp').exists())
+
+    def test_retry_io_does_not_retry_other_errors(self):
+        attempts=[]
+        def failed():
+            attempts.append(1)
+            raise OSError(28,'disk full')
+        with self.assertRaises(OSError):core.retry_io(failed)
+        self.assertEqual(len(attempts),1)
+
     def test_auto_detector_returns_no_slides_for_webcam_only_video(self):
         video=self.base/'webcam_only.mp4'
         subprocess.run([core.ffmpeg(),'-hide_banner','-loglevel','error','-y','-f','lavfi','-i',"color=c=0x465565:s=640x360:r=5:d=5,drawbox=x='100+20*t':y=90:w=140:h=180:color=0xC69A7B:t=fill",'-an','-c:v','libx264','-threads','2',str(video)],check=True)

@@ -35,11 +35,29 @@ def worker_command(module,*args):
     return [sys.executable,'-X','utf8','-u',str(Path(__file__).with_name(filename)),*map(str,args)]
 def win_kwargs(): return {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
 
+def retry_io(action, timeout=30.0):
+    """Retry transient Windows sharing violations without hiding persistent errors."""
+    deadline=time.monotonic()+timeout
+    delay=.05
+    while True:
+        try:return action()
+        except OSError as exc:
+            if os.name!='nt' or not (isinstance(exc,PermissionError) or getattr(exc,'winerror',None) in (5,32,33)) or time.monotonic()>=deadline:
+                raise
+            time.sleep(delay);delay=min(1.,delay*2)
+
+def replace_retry(src,dst):
+    return retry_io(lambda:src.replace(dst))
+
+def append_log(path,text):
+    with retry_io(lambda:path.open('a',encoding='utf-8')) as f:
+        f.write(text)
+
 def atomic(path,data):
     tmp=path.with_name(path.name+'.tmp')
-    with tmp.open('w',encoding='utf-8',newline='') as f:
+    with retry_io(lambda:tmp.open('w',encoding='utf-8',newline='')) as f:
         f.write(data); f.flush(); os.fsync(f.fileno())
-    tmp.replace(path)
+    replace_retry(tmp,path)
 
 def save_json(path,data): atomic(path,json.dumps(data,ensure_ascii=False,separators=(',',':')))
 def read_json(path): return json.loads(path.read_text(encoding='utf-8'))
@@ -171,7 +189,7 @@ def slide_pdf(rows,path,stop=None):
         xref=f.tell();put(f'xref\n0 {len(offsets)}\n0000000000 65535 f \n')
         for o in offsets[1:]:put(f'{o:010d} 00000 n \n')
         put(f'trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n');f.flush();os.fsync(f.fileno())
-    check(stop);tmp.replace(path)
+    check(stop);replace_retry(tmp,path)
 
 def ocr_candidate_batch(crops,out,stop,exe,langs):
     """OCR up to ten candidate regions in one Tesseract process."""
@@ -329,7 +347,7 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         t,sig,frame,quality,count,roi,confidence,source=c
         space(out)
         p=folder/f'{len(rows)+1:05d}_{stamp(t).replace(":","-")}.jpg';tmp=p.with_suffix('.tmp')
-        Image.fromarray(frame).save(tmp,format='JPEG',quality=94,subsampling=0);tmp.replace(p)
+        Image.fromarray(frame).save(tmp,format='JPEG',quality=94,subsampling=0);replace_retry(tmp,p)
         rows.append((t,p));slide_regions[p.name]={'roi':[round(float(v),5) for v in roi],'confidence':round(float(confidence),3),'source':source}
         anchor=sig
         log(f'Слайд {len(rows):03d} · {stamp(t)} · {source} · область {slide_regions[p.name]["roi"]}')
@@ -393,7 +411,7 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
             item=slide_regions.get(p.name,{})
             x,y,x2,y2=item.get('roi',(0,0,1,1))
             wr.writerow([i,stamp(t),round(t,3),p.name,x,y,round(x2-x,5),round(y2-y,5),item.get('confidence',0),item.get('source','legacy')])
-    tmp.replace(out/'slides.csv');check(stop)
+    replace_retry(tmp,out/'slides.csv');check(stop)
     if rows:
         progress(None,'Сборка PDF');slide_pdf(rows,out/'slides.pdf',stop)
     else:slide_pdf([],out/'slides.pdf',stop)
@@ -412,7 +430,7 @@ def extract_audio(video,out,duration,stop,progress):
                     progress(min(.99,max(0,t/duration)) if duration else None,f'Аудио · {stamp(t)}');space(out)
             verify()
         if not valid(partial):raise NoAudio('Аудиодорожка пуста.')
-        partial.replace(dest)
+        replace_retry(partial,dest)
     finally:
         partial.unlink(missing_ok=True)
     progress(1,'Аудио готово');return dest
@@ -598,7 +616,7 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
                     if end<=start:continue
                     count+=1;last=end;sf.write(f'{count}\n{stamp(start,True)} --> {stamp(end,True)}\n{text}\n\n');tf.write(f'[{stamp(start)}] {text}\n')
             sf.flush();tf.flush();os.fsync(sf.fileno());os.fsync(tf.fileno())
-        a.replace(srt);b.replace(txt);return count
+        replace_retry(a,srt);replace_retry(b,txt);return count
     model=None;device=opt.device
     def load():
         from faster_whisper import WhisperModel
@@ -655,7 +673,8 @@ def _process(video,out,opt,stop,progress,log,identity,isolate):
     errors=[];slides=segments=0;cancelled=False;state_path=out/'job.json';state=read_json(state_path) if state_path.exists() else {'identity':identity,'stages':{}};stages_done=state['stages'];save_json(state_path,state)
     def mark(stage,value):stages_done[stage]=value;save_json(state_path,state)
     def emit(s):
-        with (out/'processing.log').open('a',encoding='utf-8') as f:f.write(f'{time.strftime("%H:%M:%S")} {s}\n')
+        try:append_log(out/'processing.log',f'{time.strftime("%H:%M:%S")} {s}\n')
+        except OSError as exc:log(f'Log write failed: {exc}')
         log(s)
     emit(f'LECTURE. {VERSION} · {video}');emit(f'Результаты: {out}')
     try:
