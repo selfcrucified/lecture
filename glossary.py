@@ -109,3 +109,43 @@ def terms_for_window(catalogue,personal,title,slides,start,end):
         else:break
     if previous:active.insert(0,previous)
     return automatic_terms(catalogue,personal,title,active)
+
+
+# Explicit observed ASR confusions. A replacement needs local corroboration
+# from OCR or surrounding speech; arbitrary fuzzy word rewriting is prohibited.
+TERM_CORRECTIONS=(
+    (r'\bкрасный\s+постный\s+мост\b','красный костный мозг',r'\bкостн\w*\s+мозг\w*\b'),
+    (r'\bкрасного\s+постного\s+моста\b','красного костного мозга',r'\bкостн\w*\s+мозг\w*\b'),
+    (r'\bэпиталяльная\s+ткань\b','эпителиальная ткань',r'\bэпителиальн\w*\s+ткан\w*\b'),
+    (r'\bэпиталяльной\s+ткани\b','эпителиальной ткани',r'\bэпителиальн\w*\s+ткан\w*\b'),
+    (r'\bуглекислого\s+гада\b','углекислого газа',r'\b(?:дефицит\s+кислорода|углекисл\w*\s+газ\w*)\b'),
+)
+
+def correct_transcript_terms(rows,slides):
+    """Retain original chunk rows; return corrected delivery rows and audit."""
+    from bisect import bisect_right,bisect_left
+    rows=list(rows)
+    starts=[float(r[0]) for r in rows]
+    slides=sorted((float(t),str(text)) for t,text in slides)
+    times=[t for t,_ in slides]
+    corrected=[];audit=[]
+    for start,end,raw in rows:
+        text=str(raw)
+        if not any(re.search(p,text,re.I) for p,_,_ in TERM_CORRECTIONS):
+            corrected.append((start,end,text));continue
+        lo=bisect_left(starts,float(start)-45)
+        hi=bisect_right(starts,float(end)+45)
+        context=' '.join(str(r[2]) for r in rows[lo:hi])
+        a=max(0,bisect_right(times,float(start))-1)
+        b=bisect_right(times,float(end)+25)
+        context=normalize(context+' '+' '.join(s for _,s in slides[a:b]))
+        for pattern,replacement,evidence in TERM_CORRECTIONS:
+            if not re.search(evidence,context,re.I):continue
+            def change(m):
+                value=replacement.capitalize() if m.group()[0].isupper() else replacement
+                if m.group().isupper():value=value.upper()
+                audit.append({'start':float(start),'end':float(end),'original':m.group(),'corrected':value,'basis':'local slide or transcript context'})
+                return value
+            text=re.sub(pattern,change,text,flags=re.I)
+        corrected.append((start,end,text))
+    return corrected,audit

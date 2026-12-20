@@ -8,10 +8,11 @@ import cv2
 import imageio_ffmpeg
 import numpy as np
 from PIL import Image
-from glossary import whisper_hints, load_glossary, terms_for_window
+from glossary import whisper_hints, load_glossary, terms_for_window, correct_transcript_terms
+from slide_review import compare_pages, dialog_text, popup_relation, suspected_occlusion
 from slide_detection import choose_region, smooth_region, extract_region, validate_frame_region
 
-VERSION='1.7'
+VERSION='1.8'
 cv2.setNumThreads(2)
 CHUNK=600
 OVERLAP=2
@@ -229,8 +230,8 @@ def ocr_candidate_batch(crops,out,stop,exe,langs):
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
 REGION_WINDOW=15.0
-REGION_VERSION=4
-SLIDE_DETECTOR_VERSION=4
+REGION_VERSION=5
+SLIDE_DETECTOR_VERSION=5
 REGION_SAMPLE=1.5
 
 def slide_text_is_valid(text,confidence):
@@ -338,6 +339,50 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
     log(f'Анализ расположения завершён: найдено областей в {sum(bool(r.get("crop")) for r in regions)}/{len(regions)} временных блоках.')
     return regions
 
+def review_slide_candidates(rows,out,stop,progress,log):
+    """A second, conservative OCR/visual review of automatically extracted
+    pages. Audit the removed timecodes and reuse checked OCR for auto glossary.
+    Do not delete files before the caller checkpoints the selected rows."""
+    report=out/'slide_review.json'
+    if report.exists():
+        saved=read_json(report)
+        names=set(saved.get('kept',[]))
+        if names.issubset({p.name for _,p in rows}):
+            return [(t,p) for t,p in rows if p.name in names]
+    exe,langs=ocr_engine(stop)
+    if not exe:return rows
+    cache_path=out/'slide_review_ocr.json'
+    cache=read_json(cache_path) if cache_path.exists() else {}
+    kept=[];items=[];removed=[];suspects=[];previous=None;failures=0
+    for i,(t,p) in enumerate(rows):
+        check(stop);progress(None,f'Контроль слайдов · {i+1}/{len(rows)}')
+        text=cache.get(p.name)
+        if text is None:
+            try:text=slide_ocr(exe,langs,p,stop)
+            except Cancelled:raise
+            except Exception as exc:
+                failures+=1;log(f'Контроль слайда {i+1}: OCR недоступен ({exc})');text=''
+            cache[p.name]=text
+            if i%10==0:save_json(cache_path,cache)
+        if dialog_text(text):
+            removed.append({'file':p.name,'seconds':t,'reason':'explicit interface dialog'})
+            continue
+        with Image.open(p) as im: sig=signature(np.array(im.convert('RGB')))
+        reason=(popup_relation(previous[1],sig,previous[2],text) or compare_pages(previous[1],sig,previous[2],text)) if previous is not None else None
+        if reason:
+            removed.append({'file':p.name,'seconds':t,'reason':reason,'duplicate_of':previous[0].name})
+            continue
+        if previous is not None and suspected_occlusion(previous[1],sig,previous[2],text):
+            suspects.append({'file':p.name,'seconds':t,'reason':'unrecognized local occlusion; retained for review'})
+        kept.append((t,p));items.append({'file':p.name,'seconds':t,'text':text})
+        previous=(p,sig,text)
+    check(stop)
+    save_json(out/'slide_text.json',{'complete':True,'slides':items})
+    save_json(report,{'version':1,'original_count':len(rows),'kept':[p.name for _,p in kept],'removed':removed,'suspected_occlusions':suspects,'ocr_failures':failures})
+    cache_path.unlink(missing_ok=True)
+    log(f'Контроль слайдов: {len(kept)} из {len(rows)} сохранено, {len(removed)} дублей/окон исключено.')
+    return kept
+
 def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
     folder=out/'slides';folder.mkdir(exist_ok=True);state=out/'slide_state.json'
     saved=read_json(state) if state.exists() else {'rows':[],'next':0.,'done':False,'regions':{},'detector_version':SLIDE_DETECTOR_VERSION}
@@ -418,6 +463,10 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
         if candidate is not None and candidate[4]>=max(1,nstable-1):commit(candidate)
         if not rows:log('Презентация не обнаружена. Кадры преподавателя и интерфейса не добавлены.')
         checkpoint(start+i*opt.interval,True)
+    if opt.auto_detect and rows:
+        rows=review_slide_candidates(rows,out,stop,progress,log)
+        slide_regions={p.name:slide_regions[p.name] for _,p in rows if p.name in slide_regions}
+        checkpoint(duration,True)
     known={p.name for _,p in rows}
     for p in folder.glob('*.jpg'):
         if p.name not in known:p.unlink()
@@ -686,12 +735,23 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
     def merge(final=False):
         srt=out/('lecture.srt' if final else 'lecture.partial.srt');txt=out/('lecture.txt' if final else 'lecture.partial.txt');a=srt.with_suffix(srt.suffix+'.tmp');b=txt.with_suffix(txt.suffix+'.tmp');count=0;last=0.
         with a.open('w',encoding='utf-8') as sf,b.open('w',encoding='utf-8') as tf:
-            for i in range(n):
-                if not chunk_path(i).exists():break
-                for start,end,text in read_json(chunk_path(i)):
-                    start=max(last,start);end=min(total,max(start+.001,end))
-                    if end<=start:continue
-                    count+=1;last=end;sf.write(f'{count}\n{stamp(start,True)} --> {stamp(end,True)}\n{text}\n\n');tf.write(f'[{stamp(start)}] {text}\n')
+            def raw_rows():
+                for i in range(n):
+                    if not chunk_path(i).exists():break
+                    yield from read_json(chunk_path(i))
+            source_rows=raw_rows()
+            if final and opt.auto_glossary and opt.language in ('ru',None):
+                slides=[]
+                if (out/'slide_text.json').is_file():
+                    try:slides=[(r['seconds'],r['text']) for r in read_json(out/'slide_text.json')['slides']]
+                    except (OSError,ValueError,KeyError,TypeError):pass
+                source_rows,corrections=correct_transcript_terms(source_rows,slides)
+                save_json(out/'term_corrections.json',{'version':1,'changes':corrections})
+                if corrections:log(f'Контекстная коррекция терминов: {len(corrections)} подтверждённых замен (исходные блоки сохранены).')
+            for start,end,text in source_rows:
+                start=max(last,start);end=min(total,max(start+.001,end))
+                if end<=start:continue
+                count+=1;last=end;sf.write(f'{count}\n{stamp(start,True)} --> {stamp(end,True)}\n{text}\n\n');tf.write(f'[{stamp(start)}] {text}\n')
             sf.flush();tf.flush();os.fsync(sf.fileno());os.fsync(tf.fileno())
         replace_retry(a,srt);replace_retry(b,txt);return count
     model=None;device=opt.device

@@ -30,6 +30,9 @@ def _iou(a,b):
     return inter/max(1e-9,aa+bb-inter)
 
 _STRONG_UI_PATTERNS=(
+    r'\bмастер\s+активации\s+microsoft\s+office\b',
+    r'\bmicrosoft\s+office\s+профессиональный\s+плюс\b',
+    r'\bactivate\s+microsoft\s+office\b',
     r'\bконтур\s+(?:толк|tonk|talk|to\w+)\b',
     r'\bобщий\s+вопросы\s+личные\b',
     r'\bотправить\s+сообщение\b',
@@ -497,15 +500,70 @@ def choose_region(frames,ocr_text):
         r['kind']='dark';return r
     return None
 
+def office_page(frame):
+    """Identify a page inside an Office editing canvas, not an ordinary slide."""
+    small=cv2.resize(frame,(480,270),interpolation=cv2.INTER_AREA)
+    hsv=cv2.cvtColor(small,cv2.COLOR_RGB2HSV)
+    g=cv2.cvtColor(small,cv2.COLOR_RGB2GRAY)
+    # Office ribbon: thin, wide saturated orange/red or blue title band,
+    # followed by a pale toolbar and gray editing canvas.
+    hue=hsv[:,:,0];sat=hsv[:,:,1];val=hsv[:,:,2]
+    ribbon=((sat>120)&(val>105)&((hue<24)|(hue>165)|((hue>=98)&(hue<=130))))
+    colored=ribbon[:18].mean(axis=1)
+    if np.max(colored)<.65 or np.sum(colored>.65)<2:return None
+    if np.mean((sat[16:36]<50)&(val[16:36]>165))<.55:return None
+    roi=g[42:253,440:476];s=sat[42:253,440:476]
+    hist=np.bincount(roi[s<20].ravel(),minlength=256)
+    bg=int(np.argmax(hist[155:246])+155)
+    match=(abs(g.astype(np.int16)-bg)<=5)&(sat<24)
+    if match[42:253,440:476].mean()<.50:return None
+    # Prefer a complete inner white rectangle; retain only candidates
+    # surrounded on left/right by the neutral editor workspace.
+    white=[]
+    for q in page_rectangles(frame):
+        x,y,x2,y2=q['crop'];a,b,c,d=round(x*480),round(y*270),round(x2*480),round(y2*270)
+        if .14<x<.48 and .10<y<.32 and .62<x2<.96 and .66<y2<.96 and q['area']<.72:
+            left=match[b:d,max(0,a-7):a].mean();right=match[b:d,c:min(480,c+7)].mean()
+            if min(left,right)>.50:white.append(q['crop'])
+    runs=[];start=None
+    for i,ok in enumerate(np.r_[match[:,440:476].mean(axis=1)>.55,False]):
+        if ok and start is None:start=i
+        elif not ok and start is not None:runs.append((i-start,start,i));start=None
+    if not runs:return white[0] if white else None
+    _,top,bottom=max(runs)
+    if top<24 or top>65 or bottom-top<150:return white[0] if white else None
+    # contiguous page surface unlike neutral editor canvas; color pages allowed
+    mask=(~match).astype(np.uint8)*255
+    mask[:top+1]=0;mask[bottom-1:]=0;mask[:,:76]=0;mask[:,475:]=0
+    mask=cv2.morphologyEx(mask,cv2.MORPH_CLOSE,np.ones((9,9),np.uint8))
+    mask=cv2.morphologyEx(mask,cv2.MORPH_OPEN,np.ones((5,5),np.uint8))
+    contours,_=cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    choices=[]
+    for c in contours:
+        x,y,w,h=cv2.boundingRect(c); area=w*h
+        if w<140 or h<90 or area<.16*480*270 or area>.78*480*270 or cv2.contourArea(c)/area<.73:continue
+        if x<=77 or x+w>=475 or y<=top+1 or y+h>=bottom-1:continue
+        ring=[match[y:y+h,max(0,x-6):x].mean(),match[y:y+h,x+w:x+w+6].mean(),match[max(0,y-6):y,x:x+w].mean(),match[y+h:y+h+6,x:x+w].mean()]
+        if min(ring[:2])<.50 or np.mean(ring)<.62:continue
+        choices.append((area,(max(0,x-1)/480,max(0,y-1)/270,min(480,x+w+1)/480,min(270,y+h+1)/270)))
+    return max(choices)[1] if choices else (white[0] if white else None)
+
+
+def refine_editor_region(frame,box):
+    nested=office_page(_crop_normalized(frame,box))
+    if nested is None:return box
+    x,y,x2,y2=box;a,b,c,d=nested
+    return (x+a*(x2-x),y+b*(y2-y),x+c*(x2-x),y+d*(y2-y))
+
 def validate_frame_region(frame,preferred,kind):
     """Revalidate every output frame; a window's ROI may outlive its slide."""
     if kind=='page':
         pages=page_rectangles(frame)
         candidates=[r for r in pages if _iou(r['crop'],preferred)>=.66]
         if not candidates:return None
-        return _extend_colored_page(frame,max(candidates,key=lambda r:(_iou(r['crop'],preferred),r['strength']))['crop'])
+        return refine_editor_region(frame,_extend_colored_page(frame,max(candidates,key=lambda r:(_iou(r['crop'],preferred),r['strength']))['crop']))
     crop=_crop_normalized(frame,preferred)
     if not crop.size:return None
     ok,features=_visual_slide_evidence(crop)
     if not ok or features['bright']<.09 or features['saturation']>.32:return None
-    return preferred
+    return refine_editor_region(frame,preferred)

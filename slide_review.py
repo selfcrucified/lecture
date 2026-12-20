@@ -1,0 +1,109 @@
+"""Conservative adjacent-slide review: preserve real content and document scrolling."""
+from collections import Counter
+import re, math
+import cv2
+import numpy as np
+from slide_detection import ocr_evidence
+
+def dialog_text(text):
+    t=' '.join(str(text).casefold().replace('ё','е').split())
+    return bool(re.search(r'\b(?:мастер\s+активации\s+microsoft\s+office|microsoft\s+office\s+профессиональный\s+плюс|activate\s+microsoft\s+office)\b',t)
+        or ("microsoft" in t and ("сохранить изменения" in t or "не активирован" in t))
+        or ("сохранить изменения" in t and ("не сохранять" in t or "отмена" in t))
+        or ("разрешить доступ" in t and "приложение" in t))
+
+def signature(frame):
+    return cv2.GaussianBlur(cv2.resize(frame,(480,270),interpolation=cv2.INTER_AREA),(3,3),.65)
+
+def tokens(t):
+    return re.findall(r'[^\W_]+',str(t).casefold().replace('ё','е'))
+
+def text_overlap(a,b):
+    x,y=Counter(tokens(a)),Counter(tokens(b))
+    common=sum((x&y).values());n=sum(x.values());m=sum(y.values())
+    if not n or not m:return 0.
+    return 2*common/(n+m)
+
+def number_tokens(s):
+    return Counter(t for t in tokens(s) if any(c.isdigit() for c in t))
+
+def _registered(a,b):
+    ga=cv2.cvtColor(a,cv2.COLOR_RGB2GRAY).astype(np.float32)
+    gb=cv2.cvtColor(b,cv2.COLOR_RGB2GRAY).astype(np.float32)
+    (dx,dy),response=cv2.phaseCorrelate(ga,gb)
+    if not math.isfinite(dx+dy+response):return None
+    h,w=a.shape[:2]
+    # Small translations are best corrected without another interpolation.
+    if response>=.72 and max(abs(dx),abs(dy))<=5:
+        aligned=cv2.warpAffine(b,np.float32([[1,0,-round(dx)],[0,1,-round(dy)]]),(w,h),flags=cv2.INTER_NEAREST,borderMode=cv2.BORDER_REPLICATE)
+        return aligned,float(response),max(abs(dx),abs(dy))
+    # Office edit/full-screen scale changes. Affine registration is accepted
+    # only in a very narrow range; it cannot turn different pages into a match.
+    try:
+        warp=np.eye(2,3,dtype=np.float32)
+        quality,warp=cv2.findTransformECC(ga/255.,gb/255.,warp,cv2.MOTION_AFFINE,(cv2.TERM_CRITERIA_EPS|cv2.TERM_CRITERIA_COUNT,32,1e-5),None,5)
+    except cv2.error:return None
+    if (quality<.93 or not np.isfinite(warp).all() or
+        max(abs(float(warp[0,0])-1),abs(float(warp[1,1])-1))>.075 or
+        max(abs(float(warp[0,1])),abs(float(warp[1,0])))>.025 or
+        max(abs(float(warp[0,2])),abs(float(warp[1,2])))>20):return None
+    aligned=cv2.warpAffine(b,warp,(w,h),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP,borderMode=cv2.BORDER_REPLICATE)
+    return aligned,float(quality),max(abs(float(warp[0,2])),abs(float(warp[1,2])))
+
+def compare_pages(a,b,ta,tb):
+    """Return a review reason only for adjacent, text-supported visual duplicates.
+    Text or number changes and distinct illustrations remain separate."""
+    overlap=text_overlap(ta,tb)
+    if overlap<.83 or min(len(tokens(ta)),len(tokens(tb)))<3:return None
+    na,nb=number_tokens(ta),number_tokens(tb)
+    if na!=nb:return None
+    aligned=_registered(a,b)
+    if aligned is None:return None
+    b,response,shift=aligned
+    a=a[7:-7,7:-7];b=b[7:-7,7:-7]
+    ga=cv2.cvtColor(a,cv2.COLOR_RGB2GRAY);gb=cv2.cvtColor(b,cv2.COLOR_RGB2GRAY)
+    ea=cv2.Canny(ga,45,110)>0;eb=cv2.Canny(gb,45,110)>0
+    k=np.ones((3,3),np.uint8)
+    da=cv2.dilate(ea.astype(np.uint8),k)>0;db=cv2.dilate(eb.astype(np.uint8),k)>0
+    add=eb&~da;lost=ea&~db
+    edge=float((add.sum()+lost.sum())/max(1,ea.sum()+eb.sum()))
+    sm=cv2.absdiff(cv2.GaussianBlur(a,(5,5),1),cv2.GaussianBlur(b,(5,5),1)).max(axis=2)
+    changed=float((sm>18).mean());mean=float(sm.mean())
+    # Very high text overlap plus globally similar registered page. The
+    # lower overlap path has tighter visual requirements to avoid swallowing
+    # actual additions. Never use text alone to compare charts.
+    if response>=.87 and edge<=.038 and changed<=.065 and mean<=6:
+        if overlap>=.93 or (overlap>=.86 and edge<=.023 and changed<=.045):
+            return 'aligned/selection duplicate'
+    return None
+
+def menu_text(text):
+    t=' '.join(str(text).casefold().replace('ё','е').split())
+    # PDF editor OCR variants of "Копировать текст"; require independent
+    # toolbar labels as context, not a standalone instruction on a slide.
+    return bool(re.search(r'\bкопировать\s+те(?:кст|ст|т)\b',t)
+                and 'редактировать' in t and 'преобразовать' in t)
+
+def popup_relation(a,b,ta,tb):
+    """Discard a known PDF context menu only if the page underneath agrees."""
+    if not menu_text(tb) or menu_text(ta) or text_overlap(ta,tb)<.60:return None
+    d=cv2.absdiff(a,b).max(axis=2)
+    if float((d>24).mean())<=.10:return 'PDF context menu over matching page'
+    return None
+
+def suspected_occlusion(a,b,ta,tb):
+    """Flag, but retain, unrecognized rectangular changes. A real annotation
+    or a new inset diagram could otherwise be silently removed."""
+    if text_overlap(ta,tb)<.60:return False
+    d=cv2.absdiff(a,b).max(axis=2)
+    m=(d>24).astype(np.uint8)*255
+    pixels=int(np.count_nonzero(m));area=m.size
+    if not .015*area<=pixels<=.13*area:return False
+    closed=cv2.morphologyEx(m,cv2.MORPH_CLOSE,np.ones((13,13),np.uint8))
+    contours,_=cv2.findContours(closed,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:return False
+    c=max(contours,key=cv2.contourArea)
+    x,y,w,h=cv2.boundingRect(c)
+    if w<45 or h<28 or w*h>.36*area:return False
+    return (cv2.contourArea(c)/max(1,w*h)>=.72 and
+            np.count_nonzero(m[y:y+h,x:x+w])/max(1,pixels)>=.82)

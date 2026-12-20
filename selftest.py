@@ -34,6 +34,51 @@ class Tests(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
     def run_job(self,video=None,root=None,opt=None,stop=None,log=lambda _:None):
         return core.process(video or self.video,root or self.base/self._testMethodName,opt or core.Options(transcript=False,auto_detect=False),stop or threading.Event(),lambda *_:None,log,isolate=False)
+    def test_review_uses_text_and_visual_not_numbers_alone(self):
+        from slide_review import compare_pages
+        np=core.np;cv2=core.cv2
+        im=Image.new('RGB',(480,270),'white');d=ImageDraw.Draw(im)
+        for y in range(25,240,26):d.text((30,y),'Scientific classification and biology of fish',fill='black')
+        a=core.signature(np.array(im))
+        b=cv2.warpAffine(a,np.float32([[1,0,1],[0,1,1]]),(480,270),borderMode=cv2.BORDER_REPLICATE)
+        text='Scientific classification and biology of fish population 10'
+        self.assertIsNotNone(compare_pages(a,b,text,text))
+        self.assertIsNone(compare_pages(a,b,text,text.replace('10','20')))
+        changed=im.copy();ImageDraw.Draw(changed).rectangle((220,80,440,230),fill='red')
+        self.assertIsNone(compare_pages(a,core.signature(np.array(changed)),text,text))
+
+    def test_office_dialog_is_not_scientific_activation(self):
+        from slide_review import dialog_text
+        self.assertTrue(dialog_text('Мастер активации Microsoft Office'))
+        self.assertFalse(dialog_text('Активация фермента и энергетический обмен'))
+
+    def test_pdf_menu_needs_visual_match_and_toolbar(self):
+        from slide_review import popup_relation
+        np=core.np
+        a=np.full((270,480,3),255,np.uint8);b=a.copy();b[100:150,100:170]=220
+        ta='редактировать преобразовать scientific biology and physiology of fish and cell'
+        self.assertIsNotNone(popup_relation(a,b,ta,ta+' копировать текст'))
+        self.assertIsNone(popup_relation(a,b,'scientific physiology of fish','scientific physiology of fish копировать текст'))
+        self.assertIsNone(popup_relation(a,np.zeros_like(b),ta,ta+' копировать текст'))
+
+    def test_context_term_correction_keeps_raw_and_ambiguous(self):
+        rows=[(10,12,'Красный костный мозг.'),(15,18,'красный постный мост'),(100,103,'эпиталяльная ткань'),
+              (200,202,'избыток углекислого гада, дефицит кислорода'),(400,403,'красный постный мост')]
+        before=list(rows)
+        fixed,audit=glossary.correct_transcript_terms(rows,[(100,'Эпителиальная ткань')])
+        self.assertEqual(rows,before)
+        self.assertEqual(fixed[1][2],'красный костный мозг')
+        self.assertEqual(fixed[2][2],'эпителиальная ткань')
+        self.assertIn('углекислого газа',fixed[3][2])
+        self.assertEqual(fixed[4],rows[4])
+        self.assertEqual(len(audit),3)
+        self.assertEqual([(a,b) for a,b,_ in fixed],[(a,b) for a,b,_ in rows])
+
+    def test_office_crop_does_not_trim_plain_slide(self):
+        np=core.np
+        frame=np.full((540,960,3),255,np.uint8)
+        self.assertIsNone(slide_detection.office_page(frame))
+
     @unittest.skipUnless(os.name=='nt','Windows sharing violation semantics')
     def test_atomic_retries_transient_lock(self):
         target=self.base/'atomic_locked.json'
