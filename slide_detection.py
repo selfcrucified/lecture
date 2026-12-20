@@ -33,6 +33,9 @@ _STRONG_UI_PATTERNS=(
     r'\bконтур\s+(?:толк|tonk|talk|to\w+)\b',
     r'\bобщий\s+вопросы\s+личные\b',
     r'\bотправить\s+сообщение\b',
+    r'\bобщий\s*чат\b',
+    r'\btelegram\s*web\b',
+    r'\bktalk[. ]?ru\b',
     r'\bлента\s+новостей\b',
     r'\bsend\s+(?:a\s+)?message\b',
     r'\bleave\s+(?:the\s+)?meeting\b',
@@ -118,7 +121,7 @@ def _visual_slide_evidence(crop):
         'paper_like':bool(paper_like),'dark_slide':bool(dark_slide),
     }
 
-def choose_region(frames,ocr_text):
+def _legacy_choose_region(frames,ocr_text):
     """Find a text-bearing presentation stage, not the surrounding meeting UI."""
     if len(frames)<3:return None
     small=[cv2.resize(f,SMALL_SIZE,interpolation=cv2.INTER_AREA) for f in frames]
@@ -170,7 +173,7 @@ def choose_region(frames,ocr_text):
         add_group(group,limit)
     add_group([c for c in candidates if c[1]==0 and c[3]<=16],2)
     add_group([c for c in candidates if c[3]==GRID_COLS and c[1]>=9],2)
-    selected.append((0.,0,0,GRID_COLS,GRID_ROWS,0.,0.))
+    selected.append((0.,0,0,GRID_COLS,GRID_ROWS,float(motion.mean()),float(edges.mean())))
     frame=frames[len(frames)//2];height,width=frame.shape[:2]
     pending=[]
     for c in selected:
@@ -241,6 +244,7 @@ def choose_region(frames,ocr_text):
 def smooth_region(previous,current):
     """Keep the previous crop for small detector jitter, but accept layout changes."""
     if previous is None or current is None:return current
+    if current.get('kind')=='page' or previous.get('kind')!=current.get('kind'):return current
     if _iou(previous['crop'],current['crop'])>=.78:
         return previous if current['score']<previous['score']+.12 else current
     return current
@@ -364,3 +368,144 @@ def extract_region(frame,manual_crop,preferred_roi=None,previous_frame=None):
     if result is None:return None
     image,roi,confidence,features=result
     return image,roi,confidence,'automatic'
+
+
+# Page/document region proposals. Keep in test copy until real-video validation.
+def page_rectangles(frame):
+    """Find a contiguous, broadly rectangular light document surface."""
+    h,w=frame.shape[:2]
+    small=cv2.resize(frame,SMALL_SIZE,interpolation=cv2.INTER_AREA)
+    gray=cv2.cvtColor(small,cv2.COLOR_RGB2GRAY)
+    hsv=cv2.cvtColor(small,cv2.COLOR_RGB2HSV)
+    sh,sw=gray.shape
+    found=[]
+    for threshold in (250,245,235,212,175):
+        mask=((gray>=threshold)&(hsv[:,:,1]<=100)).astype(np.uint8)*255
+        closed=cv2.morphologyEx(mask,cv2.MORPH_CLOSE,cv2.getStructuringElement(cv2.MORPH_RECT,(7,7)))
+        closed=cv2.morphologyEx(closed,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(3,3)))
+        contours,_=cv2.findContours(closed,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            x,y,rw,rh=cv2.boundingRect(contour)
+            area=rw*rh/(sw*sh)
+            if area<.10 or rw<sw*.26 or rh<sh*.25 or not .42<=rw/rh<=2.65:continue
+            filled=cv2.contourArea(contour)/max(1,rw*rh)
+            if filled<.74:continue
+            patch=mask[y:y+rh,x:x+rw]>0
+            bright=float(patch.mean())
+            if bright<.38:continue
+            # A bright strip in a webcam is not a page: require bright material
+            # to cover all four sides of a substantial rectangular surface.
+            band=max(2,min(rw,rh)//12)
+            sides=[patch[:band,:].mean(),patch[-band:,:].mean(),patch[:,:band].mean(),patch[:,-band:].mean()]
+            if min(sides)<.25 or np.mean(sides)<.54:continue
+            # A tiny safety margin retains dark border graphics and lettering.
+            pad=2
+            box=(max(0,x-pad)/sw,max(0,y-pad)/sh,min(sw,x+rw+pad)/sw,min(sh,y+rh+pad)/sh)
+            if area>.94:box=(0.,0.,1.,1.)
+            strength=.40*filled+.35*bright+.25*float(np.mean(sides))
+            # Prefer the highest threshold when near-identical rectangles occur:
+            # light grey Office chrome should not inflate a white slide.
+            if not any(_iou(box,r['crop'])>.90 for r in found):
+                found.append({'crop':box,'strength':strength,'area':area,'bright':bright,'threshold':threshold})
+    return sorted(found,key=lambda r:(r['strength']+.14*min(r['area']/.55,1.),r['threshold']),reverse=True)[:12]
+
+def _extend_colored_page(frame,box):
+    h,w=frame.shape[:2];small=cv2.resize(frame,SMALL_SIZE,interpolation=cv2.INTER_AREA)
+    gray=cv2.cvtColor(small,cv2.COLOR_RGB2GRAY);sh,sw=gray.shape
+    x,y,x2,y2=[round(v*d) for v,d in zip(box,(sw,sh,sw,sh))]
+    if x<4 or x2>sw-4 or x2-x<sw*.25:return box
+    side=np.concatenate([gray[y:y2,max(0,x-6):x],gray[y:y2,x2:min(sw,x2+6)]],axis=1)
+    if not side.size or np.mean(side<90)<.57:return box
+    width=x2-x;margin=max(4,width//20)
+    hsv=cv2.cvtColor(small,cv2.COLOR_RGB2HSV)
+    rows=((gray[:,x+margin:x2-margin]>40)|(hsv[:,x+margin:x2-margin,1]>65)).mean(axis=1)
+    height=y2-y;limit=max(0,round(height*.48))
+    a=y;b=y2
+    for yy in range(y-1,max(-1,y-limit-1),-1):
+        if rows[yy]<.48:break
+        a=yy
+    for yy in range(y2,min(sh,y2+limit)):
+        if rows[yy]<.48:break
+        b=yy+1
+    if b-a>height*1.50 or b-a<height+3:return box
+    return (box[0],a/sh,box[2],b/sh)
+
+def _crop_normalized(frame,box):
+    h,w=frame.shape[:2];x,y,x2,y2=box
+    return frame[round(y*h):round(y2*h),round(x*w):round(x2*w)]
+
+def choose_region(frames,ocr_text):
+    if len(frames)<3:return None
+    frame=frames[len(frames)//2]
+    pages=page_rectangles(frame)
+    if pages:
+        crops=[_crop_normalized(frame,r['crop']) for r in pages]
+        texts=ocr_text(crops)
+        best=None;ranked=[]
+        for r,crop,text in zip(pages,crops,texts):
+            e=ocr_evidence(text)
+            if e['strong_ui'] or e['chat_signature'] or (e['moderate_ui']>=2 and e['time_hits']):continue
+            gray=cv2.cvtColor(crop,cv2.COLOR_RGB2GRAY)
+            edge=float(np.mean(cv2.Canny(gray,45,140)>0))
+            # Allow sparse title slides, but not a blank white window.
+            if not (e['characters']>=12 and e['words']>=3):
+                if not (r['strength']>.77 and e['characters']>=5 and (edge>.012 or e['words']>=2)):
+                    if not (r['strength']>.78 and r['area']>=.20 and edge>.035 and e['characters']>=3):continue
+            motion=[]
+            for a,b in zip(frames,frames[1:]):
+                aa=cv2.resize(_crop_normalized(a,r['crop']),(160,90))
+                bb=cv2.resize(_crop_normalized(b,r['crop']),(160,90))
+                motion.append(float(np.mean(cv2.absdiff(aa,bb).max(axis=2)>28)))
+            mv=float(np.mean(motion)) if motion else 0.
+            coherence=min(e['content_lines']/4,1.)
+            score=(.44+.23*r['strength']+.11*min(e['characters']/100,1.)
+                   +.08*coherence+.035*min(r['area']/.45,1.)+.10*(r['threshold']-175)/75-.18*e['ui_penalty']-.08*min(mv/.2,1.))
+            result={**r,'kind':'page','score':float(score),'motion':mv,'edge':edge,
+                    'characters':e['characters'],'words':e['words'],'lines':e['lines'],
+                    'long_lines':e['long_lines'],'content_lines':e['content_lines'],
+                    'ui_hits':e['strong_ui']+e['moderate_ui'],'strong_ui':e['strong_ui'],
+                    'moderate_ui':e['moderate_ui'],'chat_signature':e['chat_signature']}
+            tokens=set(re.findall(r'[^\W_]{2,}',text.lower(),flags=re.UNICODE))
+            ranked.append((result,tokens))
+            if best is None or score>best['score']:best=result
+        if best and best['score']>=.61:
+            # Office edit mode has a pale application surface with a smaller,
+            # high-luminance page inside. Prefer the actual page if it contains
+            # essentially the same OCR content. Do not cut a coloured slide
+            # into arbitrary white text boxes.
+            if best['threshold']<=235:
+                outer=best['crop'];outer_tokens=next(t for r,t in ranked if r is best)
+                inner=[]
+                for r,tokens in ranked:
+                    b=r['crop'];area=(b[2]-b[0])*(b[3]-b[1])
+                    inter=max(0,min(outer[2],b[2])-max(outer[0],b[0]))*max(0,min(outer[3],b[3])-max(outer[1],b[1]))
+                    similar=len(tokens&outer_tokens)/max(1,min(len(tokens),len(outer_tokens)))
+                    if (r['threshold']>=245 and .28<=r['area']/best['area']<=.85
+                        and inter/max(area,1e-9)>=.97 and r['characters']>=max(12,best['characters']*.78)
+                        and similar>=.55 and r['score']>=.61):
+                        inner.append(r)
+                if inner:best=max(inner,key=lambda r:(r['threshold'],r['score']))
+            best['crop']=_extend_colored_page(frame,best['crop'])
+            return best
+    # Dark/non-paper slides: require real coherent text and stable layout.
+    # No generic webcam/browser full-frame fallback.
+    r=_legacy_choose_region(frames,ocr_text)
+    if (r and not r['ui_hits'] and not r['chat_signature'] and r['content_lines']>=3
+        and r['long_lines']>=2 and r['characters']>=70 and r['visual_bright']>=.09
+        and r['visual_saturation']<=.25 and r['motion']<=.035
+        and r['visual_x_coverage']>=.55 and r['score']>=.61):
+        r['kind']='dark';return r
+    return None
+
+def validate_frame_region(frame,preferred,kind):
+    """Revalidate every output frame; a window's ROI may outlive its slide."""
+    if kind=='page':
+        pages=page_rectangles(frame)
+        candidates=[r for r in pages if _iou(r['crop'],preferred)>=.66]
+        if not candidates:return None
+        return _extend_colored_page(frame,max(candidates,key=lambda r:(_iou(r['crop'],preferred),r['strength']))['crop'])
+    crop=_crop_normalized(frame,preferred)
+    if not crop.size:return None
+    ok,features=_visual_slide_evidence(crop)
+    if not ok or features['bright']<.09 or features['saturation']>.32:return None
+    return preferred

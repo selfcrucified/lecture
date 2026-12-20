@@ -9,9 +9,9 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image
 from glossary import whisper_hints, load_glossary, terms_for_window
-from slide_detection import choose_region, smooth_region, extract_region
+from slide_detection import choose_region, smooth_region, extract_region, validate_frame_region
 
-VERSION='1.6'
+VERSION='1.7'
 cv2.setNumThreads(2)
 CHUNK=600
 OVERLAP=2
@@ -161,6 +161,20 @@ def signature(frame):return cv2.GaussianBlur(cv2.resize(frame,(480,270),interpol
 def difference(a,b):
     delta=cv2.absdiff(a,b).max(axis=2); return float(np.count_nonzero(delta>22))/delta.size
 
+def same_slide(a,b,sensitivity,align=False):
+    # Treat small crop/encoder shifts as duplicates, not genuine slide edits.
+    d=difference(a,b)
+    if d<sensitivity:return True
+    if not align or d>.25:return False
+    ga=cv2.cvtColor(a,cv2.COLOR_RGB2GRAY).astype(np.float32)
+    gb=cv2.cvtColor(b,cv2.COLOR_RGB2GRAY).astype(np.float32)
+    (dx,dy),response=cv2.phaseCorrelate(ga,gb)
+    if not math.isfinite(dx+dy+response) or response<.32 or max(abs(dx),abs(dy))>5.0 or max(abs(dx),abs(dy))<.35:return False
+    aligned=cv2.warpAffine(b,np.float32([[1,0,-dx],[0,1,-dy]]),(b.shape[1],b.shape[0]),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+    # Ignore only the newly exposed edge pixels after registration.
+    pad=6
+    return difference(a[pad:-pad,pad:-pad],aligned[pad:-pad,pad:-pad])<sensitivity
+
 def sharpness(sig):return float(cv2.Laplacian(cv2.cvtColor(sig,cv2.COLOR_RGB2GRAY),cv2.CV_64F).var())
 
 def slide_pdf(rows,path,stop=None):
@@ -215,8 +229,8 @@ def ocr_candidate_batch(crops,out,stop,exe,langs):
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
 REGION_WINDOW=15.0
-REGION_VERSION=3
-SLIDE_DETECTOR_VERSION=3
+REGION_VERSION=4
+SLIDE_DETECTOR_VERSION=4
 REGION_SAMPLE=1.5
 
 def slide_text_is_valid(text,confidence):
@@ -233,7 +247,9 @@ def slide_ocr_batch(exe,langs,crops,out,stop):
         paths=[]
         for i,crop in enumerate(crops):
             check(stop);path=Path(tmp)/f'{i:02d}.jpg'
-            Image.fromarray(crop).save(path,format='JPEG',quality=90)
+            im=Image.fromarray(crop)
+            if im.width<800:im=im.resize((800,max(1,round(im.height*800/im.width))),Image.Resampling.LANCZOS)
+            im.save(path,format='JPEG',quality=90)
             paths.append(path)
         if exe=='@lecture-tesserocr':
             cmd=worker_command('ocr','--ocr-batch',*paths)
@@ -251,7 +267,7 @@ def slide_ocr_batch(exe,langs,crops,out,stop):
         return [slide_ocr(exe,langs,path,stop) for path in paths]
 
 def restore_region_record(item):
-    return {'crop':tuple(item['crop']),'score':float(item.get('score',0.)),'motion':float(item.get('motion',0.)),'characters':int(item.get('text_chars',0)),'words':int(item.get('text_words',0)),'long_lines':int(item.get('long_lines',0)),'ui_hits':int(item.get('ui_hits',0))}
+    return {'crop':tuple(item['crop']),'score':float(item.get('score',0.)),'motion':float(item.get('motion',0.)),'characters':int(item.get('text_chars',0)),'words':int(item.get('text_words',0)),'long_lines':int(item.get('long_lines',0)),'ui_hits':int(item.get('ui_hits',0)),'kind':item.get('kind')}
 
 def detect_slide_regions(video,out,duration,meta,stop,progress,log):
     """Discover presentation ROIs independently in consecutive 15-second windows."""
@@ -296,7 +312,7 @@ def detect_slide_regions(video,out,duration,meta,stop,progress,log):
         else:found=None
         if found:
             crop=[round(float(v),5) for v in found['crop']]
-            item={'start':round(block_start,3),'end':round(block_end,3),'crop':crop,'score':round(float(found['score']),3),'motion':round(float(found['motion']),4),'text_chars':int(found['characters']),'text_words':int(found['words']),'long_lines':int(found.get('long_lines',0)),'ui_hits':int(found.get('ui_hits',0))}
+            item={'start':round(block_start,3),'end':round(block_end,3),'crop':crop,'score':round(float(found['score']),3),'motion':round(float(found['motion']),4),'text_chars':int(found['characters']),'text_words':int(found['words']),'long_lines':int(found.get('long_lines',0)),'ui_hits':int(found.get('ui_hits',0)),'kind':found.get('kind','dark')}
             previous=found
             log(f'Область презентации {stamp(block_start)}–{stamp(block_end)}: x={crop[0]:.2f}, y={crop[1]:.2f}, x2={crop[2]:.2f}, y2={crop[3]:.2f}; OCR {item["text_chars"]} знаков; UI-маркеров {item["ui_hits"]}.')
         else:
@@ -373,15 +389,17 @@ def extract_slides(video,out,opt,duration,stop,progress,log,meta=None):
                         roi=region_map[idx].get('crop') if idx>=0 else None
                         confidence=float(region_map[idx].get('score',0.)) if idx>=0 else 0.
                         source='automatic'
+                        if roi is not None:
+                            roi=validate_frame_region(full,tuple(roi),region_map[idx].get('kind','dark'))
                     else:
                         roi=opt.crop;confidence=1.;source='manual'
                     if roi is None:
                         candidate=None
                     else:
                         frame=crop_frame(full,tuple(roi));sig=signature(frame);q=sharpness(sig);seen+=1
-                        if anchor is not None and difference(anchor,sig)<opt.sensitivity:
+                        if anchor is not None and same_slide(anchor,sig,opt.sensitivity,opt.auto_detect):
                             candidate=None
-                        elif candidate is None or difference(candidate[1],sig)>max(.008,opt.sensitivity*.8):
+                        elif candidate is None or not same_slide(candidate[1],sig,max(.008,opt.sensitivity*.8),opt.auto_detect):
                             candidate=[t,sig,frame.copy(),q,1,tuple(roi),confidence,source]
                         else:
                             candidate[4]+=1
@@ -505,6 +523,65 @@ def segment_rows(seg,offset,lo,hi,total):
     flush()
     return rows
 
+def recover_speech_gaps(model,samples,rows,offset,lo,hi,total,language,stop,log):
+    """Retry long uncovered active audio spans without discarding existing rows."""
+    rate=16000
+    sr=sorted(rows,key=lambda x:(x[0],x[1]))
+    end_of_audio=min(hi,offset+len(samples)/rate,total)
+    beginning=max(lo,offset)
+    gaps=[];cursor=beginning
+    for a,b,_ in sr:
+        a=max(beginning,a);b=min(end_of_audio,b)
+        if a-cursor>=8.0:gaps.append((cursor,a))
+        cursor=max(cursor,b)
+    if end_of_audio-cursor>=8.0:gaps.append((cursor,end_of_audio))
+    if not gaps:return sr
+    def active(a,b):
+        clip=samples[max(0,round((a-offset)*rate)):min(len(samples),round((b-offset)*rate))]
+        block=rate//4;n=len(clip)//block
+        if not n:return 0.,0.
+        frames=clip[:n*block].reshape(n,block)
+        rms=np.sqrt(np.mean(frames*frames,axis=1))
+        count=int(np.count_nonzero(rms>=.009))
+        return count*.25,count/n
+    attempts=[]
+    for a,b in gaps:
+        # Keep recovery windows small and respect chunk ownership. The original
+        # segment list is never replaced by a second, possibly worse transcript.
+        t=a
+        while t<b:
+            e=min(b,t+35.)
+            secs,ratio=active(t,e)
+            if secs>=2.0 and ratio>=.25:attempts.append((ratio,secs,t,e))
+            t=e
+    # Guard processing cost on noisy recordings; strongest evidence first.
+    attempts=sorted(sorted(attempts,reverse=True)[:12],key=lambda item:item[2])
+    recovered=[]
+    for ratio,secs,a,b in attempts:
+        check(stop)
+        log(f'Повтор распознавания пропуска {stamp(a)}–{stamp(b)} ({secs:.1f} с активного звука)')
+        before=len(recovered)
+        # Exact gap first: neighboring speech can confuse Whisper's no-speech
+        # probability on the entire decoding window. Retry padded only when necessary.
+        for pad in (0.,.65):
+            clip_a=max(offset,a-pad);clip_b=min(offset+len(samples)/rate,b+pad)
+            pcm=samples[round((clip_a-offset)*rate):round((clip_b-offset)*rate)]
+            if not len(pcm):continue
+            for seg in recognize_segments(model,pcm,language,stop,log):
+                lp=float(getattr(seg,'avg_logprob',-1.))
+                ns=float(getattr(seg,'no_speech_prob',1.))
+                if lp<-.85 or (ns>.85 and lp<-.35):continue
+                for x,y,text in segment_rows(seg,clip_a,a,b,total):
+                    x=max(x,a);y=min(y,b)
+                    if y-x<.12 or not text.strip():continue
+                    if len(re.findall(r'[^\W_]{2,}',text,flags=re.UNICODE))<2 and lp<-.40:continue
+                    recovered.append([x,y,text])
+            if len(recovered)>before or ratio<.45:break
+    if not recovered:return sr
+    log(f'Восстановлено дополнительных фрагментов речи: {len(recovered)}')
+    return sorted(sr+recovered,key=lambda x:(x[0],x[1]))
+
+
 def ocr_engine(stop):
     check(stop)
     runtime=Path(__file__).with_name('ocr_runtime.py')
@@ -626,13 +703,14 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
     def recognize(wav,i,start,end):
         hints=whisper_hints(model,plan[i] if plan is not None and i<len(plan) else opt.terms,opt.context)
         if hints:log(f'Подсказки блока {i+1}: '+hints.get('hotwords','')+' '+hints.get('initial_prompt',''))
-        segments=recognize_segments(model,whisper_samples(wav),opt.language,stop,log,hints)
+        samples=whisper_samples(wav)
+        segments=recognize_segments(model,samples,opt.language,stop,log,hints)
         result=[];lo=i*CHUNK;hi=min(total,(i+1)*CHUNK)
         for seg in segments:
             check(stop);b=start+float(seg.end)
             result.extend(segment_rows(seg,start,lo,hi,total))
             progress(min(.99,max(0,b/total)),f'Распознавание · {stamp(b)} · блок {i+1}/{n}')
-        return result
+        return recover_speech_gaps(model,samples,result,start,lo,hi,total,opt.language,stop,log)
     wav=chunks/'working.wav'
     try:
         for i in range(n):

@@ -58,6 +58,48 @@ class Tests(unittest.TestCase):
         with self.assertRaises(OSError):core.retry_io(failed)
         self.assertEqual(len(attempts),1)
 
+    def test_page_region_rejects_webcam_after_slide_disappears(self):
+        np=core.np
+        image=Image.new('RGB',(960,540),(25,29,37));d=ImageDraw.Draw(image)
+        d.rectangle((220,92,740,480),fill=(250,250,242))
+        for y in range(120,450,50):d.text((245,y),'Scientific slide content',fill=(5,5,5))
+        frame=np.array(image)
+        candidates=slide_detection.page_rectangles(frame)
+        self.assertTrue(candidates)
+        crop=candidates[0]['crop']
+        self.assertIsNotNone(slide_detection.validate_frame_region(frame,crop,'page'))
+        webcam=Image.new('RGB',(960,540),(25,29,37));d=ImageDraw.Draw(webcam)
+        d.rectangle((220,92,740,480),fill=(48,100,150))
+        d.ellipse((380,140,560,335),fill=(190,145,115))
+        d.rectangle((700,92,740,480),fill='white')
+        self.assertIsNone(slide_detection.validate_frame_region(np.array(webcam),crop,'page'))
+
+    def test_dedup_aligns_small_shift_not_real_slide_change(self):
+        np=core.np;cv2=core.cv2
+        im=Image.new('RGB',(480,270),'white');d=ImageDraw.Draw(im)
+        for y in range(30,230,25):
+            d.rectangle((50,y,350,y+5),fill='black')
+        a=core.signature(np.array(im))
+        b=cv2.warpAffine(a,np.float32([[1,0,3],[0,1,-2]]),(480,270),borderMode=cv2.BORDER_REPLICATE)
+        self.assertTrue(core.same_slide(a,b,.008,True))
+        changed=a.copy();changed[120:165,80:380]=(60,100,140)
+        self.assertFalse(core.same_slide(a,changed,.008,True))
+
+    def test_recover_active_internal_gap_without_replacing_rows(self):
+        np=core.np;calls=[]
+        class Model:
+            def transcribe(self,samples,**kwargs):
+                calls.append(kwargs['vad_filter'])
+                seg=types.SimpleNamespace(start=2.,end=5.,text='Восстановленная речь',words=None,avg_logprob=-.2,no_speech_prob=.1)
+                return iter([seg]),None
+        pcm=np.full(25*16000,.02,dtype=np.float32)
+        rows=[[0.,5.,'first'],[20.,25.,'last']]
+        result=core.recover_speech_gaps(Model(),pcm,rows,0,0,25,25,'ru',threading.Event(),lambda _:None)
+        self.assertEqual(result,[[0.,5.,'first'],[7.,10.,'Восстановленная речь'],[20.,25.,'last']])
+        self.assertEqual(calls,[True])
+        self.assertEqual(core.recover_speech_gaps(Model(),np.zeros_like(pcm),rows,0,0,25,25,'ru',threading.Event(),lambda _:None),rows)
+        self.assertEqual(calls,[True])
+
     def test_auto_detector_returns_no_slides_for_webcam_only_video(self):
         video=self.base/'webcam_only.mp4'
         subprocess.run([core.ffmpeg(),'-hide_banner','-loglevel','error','-y','-f','lavfi','-i',"color=c=0x465565:s=640x360:r=5:d=5,drawbox=x='100+20*t':y=90:w=140:h=180:color=0xC69A7B:t=fill",'-an','-c:v','libx264','-threads','2',str(video)],check=True)
