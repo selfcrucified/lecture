@@ -1,0 +1,55 @@
+name: Publish verified LECTURE v1.9
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.9.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: lecture-release-v1.9
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERIFIED_SHA: 10b0446a40f20efb550f921f8765ee8f36a34075
+      PORTABLE_RUN: '50719607197'
+      TEST_RUN: '50719607210'
+    steps:
+      - name: Wait for the exact release candidate build and regression runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for id in "$PORTABLE_RUN" "$TEST_RUN"; do
+            test "$(gh run view "$id" --json headSha --jq .headSha)" = "$VERIFIED_SHA"
+            while [ "$(gh run view "$id" --json status --jq .status)" != completed ]; do
+              sleep 20
+            done
+            test "$(gh run view "$id" --json conclusion --jq .conclusion)" = success
+            test "$(gh run view "$id" --json headSha --jq .headSha)" = "$VERIFIED_SHA"
+          done
+      - name: Retrieve and verify the portable artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$PORTABLE_RUN" -n LECTURE-Windows-x64 -D release
+          test -s release/LECTURE-Windows-x64.zip
+          unzip -tq release/LECTURE-Windows-x64.zip
+          (cd release && sha256sum LECTURE-Windows-x64.zip > SHA256SUMS.txt)
+      - name: Publish the verified build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v1.9 >/dev/null 2>&1; then
+            echo 'Release v1.9 already exists; refusing to overwrite.'
+            exit 1
+          fi
+          gh release create v1.9 release/LECTURE-Windows-x64.zip release/SHA256SUMS.txt \
+            --target "$VERIFIED_SHA" --title 'LECTURE. 1.9' --latest \
+            --notes 'Уточнена фильтрация дублей при изменении рамки слайда и локальных окон сохранения Word. Подозрительные кадры сохраняются с журналом проверки. Добавлена контекстная коррекция наблюдавшихся научных терминов и отметки сомнительных фрагментов речи без удаления исходных блоков. 54 регрессионные проверки, две реальные лекции на кандидате, повторный контроль сохранённых материалов и короткие реальные фрагменты на финальном коде. Переносимая сборка проверена в GitHub Actions. Распакуйте весь архив и запустите LECTURE.exe. Сборка не подписана. Ни записи, ни расшифровки в релиз не входят.'
