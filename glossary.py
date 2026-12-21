@@ -114,6 +114,9 @@ def terms_for_window(catalogue,personal,title,slides,start,end):
 # Explicit observed ASR confusions. A replacement needs local corroboration
 # from OCR or surrounding speech; arbitrary fuzzy word rewriting is prohibited.
 TERM_CORRECTIONS=(
+    (r'\bпосклеочные\s+структуры\b','постклеточные структуры',r'\bпостклеточн\w*\s+структур\w*\b'),
+    (r'\bсинститети\b','синцитии',r'\bсинцити\w*\b'),
+    (r'\bфитоплангтон\b','фитопланктон',r'\bфитопланктон\w*\b'),
     (r'\bкрасный\s+постный\s+мост\b','красный костный мозг',r'\bкостн\w*\s+мозг\w*\b'),
     (r'\bкрасного\s+постного\s+моста\b','красного костного мозга',r'\bкостн\w*\s+мозг\w*\b'),
     (r'\bэпиталяльная\s+ткань\b','эпителиальная ткань',r'\bэпителиальн\w*\s+ткан\w*\b'),
@@ -149,3 +152,23 @@ def correct_transcript_terms(rows,slides):
             text=re.sub(pattern,change,text,flags=re.I)
         corrected.append((start,end,text))
     return corrected,audit
+
+
+def transcript_review_flags(rows,language=None):
+    """Flag suspicious delivery rows without discarding real speech or guessing text."""
+    flags=[];previous=None
+    for start,end,raw in rows:
+        text=str(raw)
+        reasons=[]
+        if (language in ('ru',None) and len(re.findall(r'[а-яё]',text,re.I))>=3
+                and re.search(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0600-\u06ff]',text)):
+            reasons.append('mixed unexpected script; check audio')
+        key=' '.join(normalize(text).split())
+        if (previous is not None and key and key==previous[2] and
+                0<=float(start)-previous[1]<=3 and float(end)-float(start)<=.12 and
+                len(re.findall(r'[^\W_]+',text))>=2):
+            reasons.append('very short repeated subtitle; check audio')
+        for reason in reasons:
+            flags.append({'start':float(start),'end':float(end),'reason':reason,'text':text})
+        previous=(float(start),float(end),key)
+    return flags

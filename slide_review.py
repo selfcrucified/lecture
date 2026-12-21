@@ -132,6 +132,43 @@ def word_save_dialog(text):
             and ('изменения' in t or ('копия' in t and 'файла' in t)))
 
 
+def border_crop_duplicate(a,b,ta,tb):
+    """Recognize a tiny change of crop, using native pixels rather than a stretched signature.
+
+    Only allow integer containment and uniform extra strips. A changed digit,
+    annotation, diagram, or scrolled page must remain distinct.
+    """
+    overlap=text_overlap(ta,tb)
+    if overlap<.92 or min(len(tokens(ta)),len(tokens(tb)))<15:return None
+    na,nb=number_tokens(ta),number_tokens(tb)
+    # OCR may invent a single digit in a picture after recropping, but
+    # conflicting or multi-digit numbers are never ignored.
+    left,right=na-nb,nb-na
+    if (left and right) or any(not re.fullmatch(r'\d',t) for t in (left+right)):return None
+    if a.shape[:2]==b.shape[:2]:return None
+    ah,aw=a.shape[:2];bh,bw=b.shape[:2]
+    if min(ah,aw,bh,bw)<320:return None
+    if ah<=bh and aw<=bw:small,big=a,b
+    elif bh<=ah and bw<=aw:small,big=b,a
+    else:return None
+    h,w=small.shape[:2];H,W=big.shape[:2]
+    if H-h>min(8,.015*h) or W-w>min(8,.015*w):return None
+    g1=cv2.cvtColor(small,cv2.COLOR_RGB2GRAY);g2=cv2.cvtColor(big,cv2.COLOR_RGB2GRAY)
+    quality=cv2.matchTemplate(g2,g1,cv2.TM_CCOEFF_NORMED)
+    _,best,_,(x,y)=cv2.minMaxLoc(quality)
+    if best<.999:return None
+    strips=(big[:y],big[y+h:],big[y:y+h,:x],big[y:y+h,x+w:])
+    # All extra pixels belong to a flat margin, not a cropped-out part of a diagram.
+    if any(part.size and int(part.max())-int(part.min())>12 for part in strips):return None
+    aligned=big[y:y+h,x:x+w]
+    diff=cv2.absdiff(small,aligned).max(axis=2)
+    if float(diff.mean())>3 or int(diff.max())>45 or float((diff>35).mean())>.00002:return None
+    blurred=cv2.absdiff(cv2.GaussianBlur(small,(3,3),.65),
+                        cv2.GaussianBlur(aligned,(3,3),.65)).max(axis=2)
+    if int(blurred.max())>24:return None
+    return 'native-pixel border crop duplicate'
+
+
 def suspected_near_duplicate(a,b,ta,tb):
     """Audit only: very similar adjacent pages rejected by conservative dedup."""
     return (text_overlap(ta,tb)>=.80 and min(len(tokens(ta)),len(tokens(tb)))>=12

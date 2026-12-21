@@ -95,6 +95,37 @@ class Tests(unittest.TestCase):
             self.assertEqual(len(report['suspected_occlusions']),expected-1)
             self.assertTrue(all(path.exists() for _,path in rows))
 
+    def test_native_border_crop_duplicate_preserves_new_content(self):
+        from slide_review import border_crop_duplicate
+        np=core.np
+        im=Image.new('RGB',(640,360),'white');d=ImageDraw.Draw(im)
+        for y in range(30,320,26):d.text((20,y),'Biology of fish and comparative anatomy, population 10',fill='black')
+        a=np.array(im);b=np.pad(a,((0,0),(4,0),(0,0)),constant_values=255)
+        text='Biology of fish and comparative anatomy population and classification of organisms from the scientific lecture 10'
+        self.assertIsNotNone(border_crop_duplicate(a,b,text,text))
+        self.assertIsNotNone(border_crop_duplicate(a,b,text,text+' 2'))
+        self.assertIsNone(border_crop_duplicate(a,b,text,text.replace('10','11')))
+        changed=b.copy();changed[90:98,90:98]=0
+        self.assertIsNone(border_crop_duplicate(a,changed,text,text))
+        edge=b.copy();edge[100:120,1:3]=0
+        self.assertIsNone(border_crop_duplicate(a,edge,text,text))
+        self.assertIsNone(border_crop_duplicate(a,a,text,text))
+
+    def test_observed_terms_require_local_evidence_and_flags_are_audit_only(self):
+        rows=[(10,12,'Посклеочные структуры, синститети.'),(100,102,'фитоплангтон'),
+              (200,202,'Речь на русском 진행а.'),(220,221,'севрюга, севрюга,'),
+              (222,222.02,'севрюга, севрюга,'),(400,402,'синститети')]
+        fixed,audit=glossary.correct_transcript_terms(rows,[(0,'Постклеточные структуры. Синцитии.'),(50,'Другой раздел')])
+        self.assertEqual(fixed[0][2],'Постклеточные структуры, синцитии.')
+        self.assertEqual(fixed[1],rows[1])
+        self.assertEqual(fixed[-1],rows[-1])
+        self.assertEqual(len(audit),2)
+        flags=glossary.transcript_review_flags(fixed,'ru')
+        self.assertEqual([x['start'] for x in flags],[200.,222.])
+        self.assertEqual(fixed[2],rows[2])
+        self.assertEqual(fixed[4],rows[4])
+        self.assertFalse(glossary.transcript_review_flags([(0,2,'Scientific terminology 한국어')],'en'))
+
     def test_context_term_correction_keeps_raw_and_ambiguous(self):
         rows=[(10,12,'Красный костный мозг.'),(15,18,'красный постный мост'),(100,103,'эпиталяльная ткань'),
               (200,202,'избыток углекислого гада, дефицит кислорода'),(400,403,'красный постный мост')]

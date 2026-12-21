@@ -8,12 +8,12 @@ import cv2
 import imageio_ffmpeg
 import numpy as np
 from PIL import Image
-from glossary import whisper_hints, load_glossary, terms_for_window, correct_transcript_terms
+from glossary import whisper_hints, load_glossary, terms_for_window, correct_transcript_terms, transcript_review_flags
 from slide_review import (compare_pages, dialog_text, popup_relation, suspected_occlusion,
-                          local_word_dialog_box, word_save_dialog, suspected_near_duplicate)
+                          local_word_dialog_box, word_save_dialog, suspected_near_duplicate, border_crop_duplicate)
 from slide_detection import choose_region, smooth_region, extract_region, validate_frame_region
 
-VERSION='1.8'
+VERSION='1.9'
 cv2.setNumThreads(2)
 CHUNK=600
 OVERLAP=2
@@ -374,6 +374,14 @@ def review_slide_candidates(rows,out,stop,progress,log):
             removed.append({'file':p.name,'seconds':t,'reason':reason,'duplicate_of':previous[0].name})
             continue
         if previous is not None and suspected_occlusion(previous[1],sig,previous[2],text):
+            # A tiny change in crop may stretch the signature and mimic a
+            # local occlusion. Check unscaled originals before flagging it.
+            with Image.open(previous[0]) as prior, Image.open(p) as current:
+                if prior.size!=current.size and max(abs(a-b) for a,b in zip(prior.size,current.size))<=8:
+                    reason=border_crop_duplicate(np.array(prior.convert('RGB')),np.array(current.convert('RGB')),previous[2],text)
+                    if reason:
+                        removed.append({'file':p.name,'seconds':t,'reason':reason,'duplicate_of':previous[0].name})
+                        continue
             box=local_word_dialog_box(previous[1],sig,previous[2],text)
             if box is not None and not word_save_dialog(previous[2]):
                 try:
@@ -767,7 +775,9 @@ def transcribe(audio,out,opt,duration,stop,progress,log):
                     try:slides=[(r['seconds'],r['text']) for r in read_json(out/'slide_text.json')['slides']]
                     except (OSError,ValueError,KeyError,TypeError):pass
                 source_rows,corrections=correct_transcript_terms(source_rows,slides)
-                save_json(out/'term_corrections.json',{'version':1,'changes':corrections})
+                flags=transcript_review_flags(source_rows,opt.language)
+                save_json(out/'term_corrections.json',{'version':1,'changes':corrections,'review_flags':flags})
+                if flags:log(f'Контроль расшифровки: {len(flags)} подозрительных фрагментов сохранены для проверки.')
                 if corrections:log(f'Контекстная коррекция терминов: {len(corrections)} подтверждённых замен (исходные блоки сохранены).')
             for start,end,text in source_rows:
                 start=max(last,start);end=min(total,max(start+.001,end))
