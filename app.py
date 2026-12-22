@@ -12,14 +12,14 @@ from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_ter
 from batch import run_batch
 from ai_export import export_zip, available_materials
 
-# BLACK ICE Color Standard 1.0
+# HX Noire Color Standard 1.0
 BG='#050505'; FG='#F5F5F5'; MUTED='#C4C4C4'; PANEL='#111111'
 ACCENT='#DC646E'; PRIMARY='#9D404A'; PRIMARY_HOVER='#AC4953'; HOVER='#252525'; RAISED='#202020'; BORDER='#343434'; INFO='#9BBCF5'
 
 class App:
     def __init__(self,root):
         self.root=root; root.title('LECTURE.  /  '+VERSION); root.geometry('820x690'); root.minsize(690,570); root.configure(bg=BG)
-        # Black Ice app icon, both source and PyInstaller layouts.
+        # HX Noire app icon, both source and PyInstaller layouts.
         try:
             icon_dir=Path(__file__).resolve().parent
             if os.name=='nt':root.iconbitmap(default=str(icon_dir/'lecture-icon.ico'))
