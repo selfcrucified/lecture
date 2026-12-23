@@ -4,7 +4,9 @@
 
 # LECTURE.
 
-**Локальный инструмент для преобразования видеолекций в учебные материалы.**
+**Local video lecture processing and transcription.**
+
+HX Bureau · HX Noire
 
 ![Version](https://img.shields.io/badge/version-1.9-555555)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-555555)
