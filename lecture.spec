@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs, copy_metadata
 from pathlib import Path
 
-datas=[('glossary.json','.'),('.ocr/tessdata','.ocr/tessdata'),('lecture-icon.png','.'),('lecture-icon.ico','.')]
+datas=[('glossary.json','.'),('.ocr/tessdata','.ocr/tessdata'),('lecture-icon.png','.'),('lecture-icon.ico','.'),('assets/shunt/shunt-desktop.gif','assets/shunt')]
 binaries=[]
 hiddenimports=[]
 for package in ('faster_whisper','ctranslate2','tokenizers','huggingface_hub','onnxruntime','tesserocr','tkinterdnd2','imageio_ffmpeg'):

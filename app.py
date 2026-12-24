@@ -11,6 +11,7 @@ from core import Options, process, preview, source_info, quick_test, VERSION, oc
 from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_terms, MAX_CUSTOM_CHARS
 from batch import run_batch
 from ai_export import export_zip, available_materials
+from shunt import make_shunt
 
 # HX Noire Color Standard 1.0
 BG='#050505'; FG='#F5F5F5'; MUTED='#C4C4C4'; PANEL='#111111'
@@ -38,6 +39,8 @@ class App:
         brand=tk.Frame(head,bg=BG);brand.grid(row=0,column=0,sticky='w')
         tk.Label(brand,text='LECTURE',font=('Segoe UI',27,'bold'),fg=FG,bg=BG,padx=0,pady=0).pack(side='left')
         tk.Label(brand,text='.',font=('Segoe UI',27,'bold'),fg=ACCENT,bg=BG,padx=0,pady=0).pack(side='left')
+        self.shunt_label=make_shunt(brand,Path(__file__).resolve().parent/'assets'/'shunt'/'shunt-desktop.gif',BG)
+        if self.shunt_label is not None:self.shunt_label.pack(side='left',padx=(8,0))
         ttk.Label(head,text='v'+VERSION,foreground=MUTED).grid(row=0,column=1,sticky='e')
         ttk.Label(head,text='Локальный обработчик видеолекций',foreground=MUTED).grid(row=1,column=0,sticky='w')
         ttk.Label(head,textvariable=self.ocr_status,foreground=MUTED).grid(row=1,column=1,sticky='e')
