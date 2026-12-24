@@ -9,7 +9,6 @@ try:
     ui=app.App(root)
     root.update()
     assert root.winfo_width()>=690
-    assert ui.shunt_label is not None and ui.shunt_label.cget('image'), 'Shunt mascot failed to load'
     assert ui.glossary_profile.get()==app.AUTO
     assert str(ui.exportbtn.cget('state'))=='disabled'
     assert ui.advanced_summary.get().startswith('small')
