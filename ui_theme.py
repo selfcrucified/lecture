@@ -28,8 +28,20 @@ def _settings_path() -> Path:
     base = Path(os.environ.get("APPDATA") or (Path.home()/".config"))
     return base / "HX Bureau" / "LECTURE" / "settings.json"
 
+def motion_enabled():
+    if os.name != "nt": return True
+    try:
+        value=ctypes.c_int()
+        return bool(ctypes.windll.user32.SystemParametersInfoW(0x1042,0,ctypes.byref(value),0) and value.value)
+    except (AttributeError,OSError): return True
+
 def animate_window(window, opening=True, duration=280):
     """Fade app-owned windows with a tiny vertical movement where supported."""
+    if not motion_enabled():
+        if not opening:
+            try: tk.Toplevel.destroy(window)
+            except tk.TclError: pass
+        return
     try:
         if not window.winfo_exists(): return
         window.attributes("-alpha", 0.0 if opening else 1.0)
@@ -61,6 +73,10 @@ class AnimatedToplevel(tk.Toplevel):
     def destroy(self):
         if self._hx_destroying: return
         self._hx_destroying = True
+        if not motion_enabled():
+            try: tk.Toplevel.destroy(self)
+            except tk.TclError: pass
+            return
         try:
             if not self.winfo_exists(): return
             steps = 10
@@ -168,7 +184,7 @@ class ThemeManager:
         self.style.configure(name,background=base,foreground=p["ON_PRIMARY"] if accent else p["FG"],padding=(11,8),borderwidth=1)
         self.style.map(name,background=[("disabled",p["RAISED"])],foreground=[("disabled",p["DIM"])])
         widget._hx_motion_colors=(base,hover,pressed)
-        if getattr(widget,"_hx_motion_bound",False): return
+        if not motion_enabled() or getattr(widget,"_hx_motion_bound",False): return
         widget._hx_motion_bound=True
         def animate(target):
             if not widget.winfo_exists() or str(widget.instate(["disabled"]))=="True": return
