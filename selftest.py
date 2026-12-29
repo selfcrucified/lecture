@@ -10,6 +10,7 @@ import batch
 import ai_export
 import zipfile
 from ui_theme import PALETTES
+from pathlib import Path
 
 class Tests(unittest.TestCase):
     def test_hx_noire_theme_contract(self):
@@ -18,6 +19,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(PALETTES['light']['BG'],'#F2F2F2')
         self.assertEqual(PALETTES['light']['PRIMARY'],'#9D404A')
         self.assertEqual(set(PALETTES),{'dark','light'})
+        tokens=json.loads((Path(__file__).resolve().parent/'design-system'/'tokens.json').read_text(encoding='utf-8'))
+        self.assertEqual(PALETTES['dark']['BG'],tokens['themes']['dark']['background'])
+        self.assertEqual(PALETTES['light']['PRIMARY'],tokens['themes']['light']['primary'])
     @classmethod
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory(prefix='lecture-tests-');cls.base=Path(cls.tmp.name)

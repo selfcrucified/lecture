@@ -8,10 +8,21 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
-PALETTES = {
- "dark": {"BG":"#050505","PANEL":"#111111","HEADER":"#161616","RAISED":"#202020","HOVER":"#252525","BORDER":"#343434","FG":"#F5F5F5","MUTED":"#C4C4C4","DIM":"#777777","ACCENT":"#DC646E","PRIMARY":"#9D404A","PRIMARY_HOVER":"#AC4953","SUCCESS":"#80D5A2","DANGER":"#FF929B","WARNING":"#D6B66C","INFO":"#9BBCF5","ON_PRIMARY":"#FFFFFF"},
- "light":{"BG":"#F2F2F2","PANEL":"#FFFFFF","HEADER":"#FFFFFF","RAISED":"#E4E4E4","HOVER":"#DCDCDC","BORDER":"#D0D0D0","FG":"#171717","MUTED":"#606060","DIM":"#929292","ACCENT":"#DC646E","PRIMARY":"#9D404A","PRIMARY_HOVER":"#AC4953","SUCCESS":"#347653","DANGER":"#9D404A","WARNING":"#80601F","INFO":"#315F98","ON_PRIMARY":"#FFFFFF"}
-}
+def _load_palettes():
+    fallback = {
+      "dark":{"BG":"#050505","PANEL":"#111111","HEADER":"#161616","RAISED":"#202020","HOVER":"#252525","BORDER":"#343434","FG":"#F5F5F5","MUTED":"#C4C4C4","DIM":"#777777","ACCENT":"#DC646E","PRIMARY":"#9D404A","PRIMARY_HOVER":"#AC4953","SUCCESS":"#80D5A2","DANGER":"#FF929B","WARNING":"#D6B66C","INFO":"#9BBCF5","ORANGE":"#E0A075","PURPLE":"#B79CE5","ON_PRIMARY":"#FFFFFF"},
+      "light":{"BG":"#F2F2F2","PANEL":"#FFFFFF","HEADER":"#FFFFFF","RAISED":"#E4E4E4","HOVER":"#DCDCDC","BORDER":"#D0D0D0","FG":"#171717","MUTED":"#606060","DIM":"#929292","ACCENT":"#DC646E","PRIMARY":"#9D404A","PRIMARY_HOVER":"#AC4953","SUCCESS":"#347653","DANGER":"#9D404A","WARNING":"#80601F","INFO":"#315F98","ORANGE":"#92542E","PURPLE":"#674497","ON_PRIMARY":"#FFFFFF"}
+    }
+    try:
+        spec=json.loads((Path(__file__).resolve().parent/"design-system"/"tokens.json").read_text(encoding="utf-8"))
+        sig=spec["signature"];out={}
+        for name,theme in spec["themes"].items():
+            out[name]={"BG":theme["background"],"PANEL":theme["surface"],"HEADER":theme["header"],"RAISED":theme["raised"],"HOVER":theme["hover"],"BORDER":theme["border"],"FG":theme["text"],"MUTED":theme["muted"],"DIM":theme["disabled"],"ACCENT":sig["red"],"PRIMARY":theme["primary"],"PRIMARY_HOVER":sig["deep_red_hover"],"SUCCESS":theme["success"],"DANGER":theme["danger"],"WARNING":theme["warning"],"INFO":theme["info"],"ORANGE":theme["orange"],"PURPLE":theme["purple"],"ON_PRIMARY":theme["on_primary"]}
+        return out
+    except (OSError,ValueError,KeyError,TypeError):
+        return fallback
+
+PALETTES = _load_palettes()
 
 def _settings_path() -> Path:
     base = Path(os.environ.get("APPDATA") or (Path.home()/".config"))
