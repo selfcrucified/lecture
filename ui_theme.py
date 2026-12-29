@@ -73,6 +73,8 @@ class AnimatedToplevel(tk.Toplevel):
     def destroy(self):
         if self._hx_destroying: return
         self._hx_destroying = True
+        try: self.grab_release()
+        except tk.TclError: pass
         if not motion_enabled():
             try: tk.Toplevel.destroy(self)
             except tk.TclError: pass
