@@ -11,7 +11,7 @@ from core import Options, process, preview, source_info, quick_test, VERSION, oc
 from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_terms, MAX_CUSTOM_CHARS
 from batch import run_batch
 from ai_export import export_zip, available_materials
-from ui_theme import ThemeManager, AnimatedToplevel, animate_window
+from ui_theme import ThemeManager, AnimatedToplevel, animate_window, MOTION
 
 # HX Noire Color Standard 1.0
 BG='#050505'; FG='#F5F5F5'; MUTED='#C4C4C4'; PANEL='#111111'
