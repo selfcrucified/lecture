@@ -11,6 +11,7 @@ from core import Options, process, preview, source_info, quick_test, VERSION, oc
 from glossary import AUTO, DEFAULT, OFF, load_glossary, select_terms, custom_terms, MAX_CUSTOM_CHARS
 from batch import run_batch
 from ai_export import export_zip, available_materials
+from ui_theme import ThemeManager, AnimatedToplevel, animate_window
 
 # HX Noire Color Standard 1.0
 BG='#050505'; FG='#F5F5F5'; MUTED='#C4C4C4'; PANEL='#111111'
@@ -18,7 +19,7 @@ ACCENT='#DC646E'; PRIMARY='#9D404A'; PRIMARY_HOVER='#AC4953'; HOVER='#252525'; R
 
 class App:
     def __init__(self,root):
-        self.root=root; root.title('LECTURE.  /  '+VERSION); root.geometry('820x690'); root.minsize(690,570); root.configure(bg=BG)
+        self.root=root; self.theme_manager=ThemeManager(root); globals().update(self.theme_manager.palette); root.title('LECTURE.  /  '+VERSION); root.geometry('820x690'); root.minsize(690,570); root.configure(bg=BG)
         # HX Noire app icon, both source and PyInstaller layouts.
         try:
             icon_dir=Path(__file__).resolve().parent
@@ -31,15 +32,16 @@ class App:
         self.glossary_profile=tk.StringVar(value=AUTO); self.custom_glossary=''; self.lecture_context=''
         try:self.glossary_data=load_glossary()
         except (OSError,ValueError):self.glossary_data={};self.glossary_profile.set(OFF)
-        style=ttk.Style(); style.theme_use('clam'); style.configure('.',background=BG,foreground=FG,fieldbackground=PANEL,font=('Segoe UI',10)); style.configure('TEntry',insertcolor=FG); style.configure('TCombobox',fieldbackground=PANEL,selectbackground=PANEL,selectforeground=FG,arrowcolor=FG); style.map('TCombobox',fieldbackground=[('readonly',PANEL)],foreground=[('readonly',FG)]); style.configure('TButton',background=PANEL,foreground=FG,padding=(10,7)); style.map('TButton',background=[('active',HOVER),('disabled',RAISED)]); style.configure('Accent.TButton',background=PRIMARY,foreground='white',font=('Segoe UI',11,'bold')); style.map('Accent.TButton',background=[('active',PRIMARY_HOVER),('disabled',BORDER)]); style.configure('TCheckbutton',background=BG,foreground=FG); style.configure('Horizontal.TProgressbar',troughcolor=PANEL,background=ACCENT,bordercolor=PANEL,lightcolor=ACCENT,darkcolor=ACCENT)
+        style=ttk.Style(); style.theme_use('clam'); style.configure('.',background=BG,foreground=FG,fieldbackground=PANEL,font=(self.theme_manager.font_family,10)); style.configure('TEntry',insertcolor=FG); style.configure('TCombobox',fieldbackground=PANEL,selectbackground=PANEL,selectforeground=FG,arrowcolor=FG); style.map('TCombobox',fieldbackground=[('readonly',PANEL)],foreground=[('readonly',FG)]); style.configure('TButton',background=PANEL,foreground=FG,padding=(10,7)); style.map('TButton',background=[('active',HOVER),('disabled',RAISED)]); style.configure('Accent.TButton',background=PRIMARY,foreground='white',font=('Segoe UI',11,'bold')); style.map('Accent.TButton',background=[('active',PRIMARY_HOVER),('disabled',BORDER)]); style.configure('TCheckbutton',background=BG,foreground=FG); style.configure('Horizontal.TProgressbar',troughcolor=PANEL,background=ACCENT,bordercolor=PANEL,lightcolor=ACCENT,darkcolor=ACCENT)
         root.option_add('*TCombobox*Listbox.background',PANEL); root.option_add('*TCombobox*Listbox.foreground',FG)
         main=ttk.Frame(root,padding=22); main.pack(fill='both',expand=True); main.columnconfigure(0,weight=1); main.rowconfigure(5,weight=1)
         head=ttk.Frame(main);head.grid(row=0,column=0,sticky='ew',pady=(0,18));head.columnconfigure(0,weight=1)
         brand=tk.Frame(head,bg=BG);brand.grid(row=0,column=0,sticky='w')
-        tk.Label(brand,text='LECTURE',font=('Segoe UI',27,'bold'),fg=FG,bg=BG,padx=0,pady=0).pack(side='left')
+        tk.Label(brand,text='LECTURE',font=(self.theme_manager.font_family,27,'bold'),fg=FG,bg=BG,padx=0,pady=0).pack(side='left')
         tk.Label(brand,text='.',font=('Segoe UI',27,'bold'),fg=ACCENT,bg=BG,padx=0,pady=0).pack(side='left')
         ttk.Label(head,text='v'+VERSION,foreground=MUTED).grid(row=0,column=1,sticky='e')
         ttk.Label(head,text='Локальный обработчик видеолекций',foreground=MUTED).grid(row=1,column=0,sticky='w')
+        self.theme_button=ttk.Button(head,text=self.theme_manager.label,command=self.toggle_theme);self.theme_button.grid(row=0,column=2,rowspan=2,sticky='e',padx=(10,0))
         ttk.Label(head,textvariable=self.ocr_status,foreground=MUTED).grid(row=1,column=1,sticky='e')
         form=ttk.Frame(main);form.grid(row=1,column=0,sticky='ew');form.columnconfigure(1,weight=1)
         def register(widget):self.settings_widgets.append((widget,str(widget.cget('state'))));return widget
@@ -78,9 +80,9 @@ class App:
         ttk.Label(line,textvariable=self.percent).grid(row=0,column=1,sticky='e')
         self.bar=ttk.Progressbar(main,maximum=100);self.bar.grid(row=4,column=0,sticky='ew',pady=(6,8))
         logs=ttk.Frame(main);logs.grid(row=5,column=0,sticky='nsew');logs.columnconfigure(0,weight=1);logs.rowconfigure(1,weight=1)
-        ttk.Label(logs,text='ЖУРНАЛ',foreground=MUTED,font=('Segoe UI',9,'bold')).grid(row=0,column=0,sticky='w',pady=(0,5))
+        ttk.Label(logs,text='ЖУРНАЛ',foreground=MUTED,font=(self.theme_manager.font_family,9,'bold')).grid(row=0,column=0,sticky='w',pady=(0,5))
         ttk.Label(logs,textvariable=self.elapsed,foreground=MUTED).grid(row=0,column=1,sticky='e')
-        self.log=tk.Text(logs,height=5,bg=PANEL,fg=FG,insertbackground=FG,relief='flat',font=('Consolas',9),wrap='word',state='disabled',padx=8,pady=8)
+        self.log=tk.Text(logs,height=5,bg=PANEL,fg=FG,insertbackground=FG,relief='flat',font=(self.theme_manager.font_family,9),wrap='word',state='disabled',padx=8,pady=8)
         self.log.grid(row=1,column=0,columnspan=2,sticky='nsew');scroll=ttk.Scrollbar(logs,command=self.log.yview);scroll.grid(row=1,column=2,sticky='ns');self.log.configure(yscrollcommand=scroll.set)
         if hasattr(self.video_field,'drop_target_register') and DND_FILES:
             try:
@@ -88,7 +90,7 @@ class App:
                 self.fileinfo.set('Перетащи сюда видео или выбери файл')
             except tk.TclError:pass
         if self.video.get():self.set_video(self.video.get())
-        root.protocol('WM_DELETE_WINDOW',self.close);root.after(100,self.poll)
+        root.protocol('WM_DELETE_WINDOW',self.close);root.after(100,self.poll);self.theme_manager.apply();root.after_idle(lambda:animate_window(root,True,320))
         def detect_ocr():
             try:
                 exe,langs=ocr_engine(threading.Event())
@@ -96,11 +98,15 @@ class App:
             except Exception:msg='OCR: недоступен'
             self.events.put(('ocr',msg))
         threading.Thread(target=detect_ocr,daemon=True).start()
+    def toggle_theme(self):
+        globals().update(self.theme_manager.toggle())
+        self.theme_button.configure(text=self.theme_manager.label)
+        self.theme_manager.apply()
     def update_summary(self):
         self.advanced_summary.set(f'{self.model.get()} · {self.language.get()} · '+('GPU' if self.device.get().startswith('NVIDIA') else 'CPU'))
     def advanced_dialog(self):
         if self.worker and self.worker.is_alive():return
-        top=tk.Toplevel(self.root);top.title('Настройки обработки');top.configure(bg=BG);top.transient(self.root);top.grab_set();top.resizable(True,False);top.geometry('660x490');top.minsize(570,450)
+        top=AnimatedToplevel(self.root);top.title('Настройки обработки');top.configure(bg=BG);top.transient(self.root);top.grab_set();top.resizable(True,False);top.geometry('660x490');top.minsize(570,450)
         panel=ttk.Frame(top,padding=20);panel.pack(fill='both',expand=True);panel.columnconfigure(1,weight=1)
         ttk.Label(panel,text='Настройки обработки',font=('Segoe UI',16,'bold')).grid(row=0,column=0,columnspan=3,sticky='w',pady=(0,12))
         fields=[
