@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
@@ -42,7 +43,9 @@ class AnimatedToplevel(tk.Toplevel):
         super().__init__(master, **kwargs)
         self._hx_destroying = False
         manager = getattr(master, "_hx_theme_manager", None)
-        if manager: manager.apply_to(self)
+        if manager:
+            manager.apply_to(self)
+            self.after_idle(lambda: manager.apply_to(self))
         animate_window(self, True, 280)
     def destroy(self):
         if self._hx_destroying: return
@@ -103,6 +106,7 @@ class ThemeManager:
         p = self.palette
         self.root.configure(bg=p["BG"])
         style = ttk.Style(self.root)
+        self.style = style
         style.theme_use("clam")
         font = (self.font_family, 10)
         style.configure(".", background=p["BG"], foreground=p["FG"], fieldbackground=p["PANEL"], font=font)
@@ -127,6 +131,54 @@ class ThemeManager:
             self.root.option_add("*TCombobox*Listbox.foreground",p["FG"])
         except tk.TclError: pass
         self.apply_to(self.root)
+
+    @staticmethod
+    def _blend(a, b, t):
+        try:
+            aa=tuple(int(a[i:i+2],16) for i in (1,3,5));bb=tuple(int(b[i:i+2],16) for i in (1,3,5))
+            return "#"+"".join(f"{round(x+(y-x)*t):02X}" for x,y in zip(aa,bb))
+        except (ValueError,TypeError,IndexError): return b
+    def _attach_ttk_button(self, widget):
+        original=getattr(widget,"_hx_original_style",None)
+        if original is None:
+            try: original=widget.cget("style") or "TButton"
+            except tk.TclError: original="TButton"
+            widget._hx_original_style=original
+        p=self.palette
+        accent="Accent" in original
+        base=p["PRIMARY"] if accent else p["PANEL"]
+        hover=p["PRIMARY_HOVER"] if accent else p["HOVER"]
+        pressed=p["PRIMARY_HOVER"] if accent else p["RAISED"]
+        name=getattr(widget,"_hx_motion_style",None)
+        if name is None:
+            name="HX_"+re.sub(r"[^A-Za-z0-9_]","_",str(widget))+"_TButton"
+            widget._hx_motion_style=name
+            widget.configure(style=name)
+        self.style.configure(name,background=base,foreground=p["ON_PRIMARY"] if accent else p["FG"],padding=(11,8),borderwidth=1)
+        self.style.map(name,background=[("disabled",p["RAISED"])],foreground=[("disabled",p["DIM"])])
+        widget._hx_motion_colors=(base,hover,pressed)
+        if getattr(widget,"_hx_motion_bound",False): return
+        widget._hx_motion_bound=True
+        def animate(target):
+            if not widget.winfo_exists() or str(widget.instate(["disabled"]))=="True": return
+            try:
+                if getattr(widget,"_hx_after",None): widget.after_cancel(widget._hx_after)
+            except tk.TclError: pass
+            current=self.style.lookup(name,"background") or base
+            steps=7
+            def tick(i=1):
+                if not widget.winfo_exists(): return
+                color=self._blend(current,target,min(1,i/steps))
+                self.style.configure(name,background=color)
+                if i<steps:
+                    try: widget._hx_after=widget.after(16,lambda:tick(i+1))
+                    except tk.TclError: pass
+            tick()
+        widget.bind("<Enter>",lambda e:animate(widget._hx_motion_colors[1]),add="+")
+        widget.bind("<Leave>",lambda e:animate(widget._hx_motion_colors[0]),add="+")
+        widget.bind("<ButtonPress-1>",lambda e:animate(widget._hx_motion_colors[2]),add="+")
+        widget.bind("<ButtonRelease-1>",lambda e:animate(widget._hx_motion_colors[1]),add="+")
+
     def apply_to(self, widget):
         p = self.palette
         old_dark = {"#050505":p["BG"],"#111111":p["PANEL"],"#161616":p["HEADER"],"#202020":p["RAISED"],"#252525":p["HOVER"],"#343434":p["BORDER"],"#F5F5F5":p["FG"],"#C4C4C4":p["MUTED"],"#777777":p["DIM"],"#DC646E":p["ACCENT"],"#9D404A":p["PRIMARY"],"#AC4953":p["PRIMARY_HOVER"],"#FFFFFF":p["ON_PRIMARY"]}
@@ -147,6 +199,8 @@ class ThemeManager:
             elif cls == "Canvas":
                 try: widget.configure(bg=p["PANEL"])
                 except tk.TclError: pass
+            elif cls == "TButton":
+                self._attach_ttk_button(widget)
             elif cls == "Button":
                 try: widget.configure(bg=mapping.get(widget.cget("bg"),p["PANEL"]),fg=mapping.get(widget.cget("fg"),p["FG"]),activebackground=p["HOVER"],activeforeground=p["FG"])
                 except tk.TclError: pass
