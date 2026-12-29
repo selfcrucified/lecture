@@ -6,8 +6,8 @@
   --hx-success:#80D5A2;--hx-danger:#FF929B;--hx-warning:#D6B66C;--hx-info:#9BBCF5;--hx-orange:#E0A075;--hx-purple:#B79CE5;
   --hx-bg-rgb:5,5,5;--hx-red-rgb:220,100,110;--hx-accent-wash:rgba(220,100,110,.10);--hx-accent-selected:rgba(220,100,110,.19);--hx-focus:rgba(220,100,110,.48);
   --hx-radius-chip:6px;--hx-radius-small:9px;--hx-radius-control:11px;--hx-radius-card:13px;--hx-radius-metric:14px;--hx-radius-dialog:18px;
-  --hx-control-height:38px;--hx-touch-target:44px;--hx-border-width:1px;--hx-focus-width:2px;--hx-space-unit:4px;
-  --hx-motion-micro:120ms;--hx-motion-press:150ms;--hx-motion-control:180ms;--hx-motion-screen:220ms;--hx-motion-icon:260ms;--hx-motion-panel:260ms;--hx-motion-dialog:280ms;--hx-motion-window:320ms;
+  --hx-control-height:38px;--hx-touch-target-min:36px;--hx-touch-target:44px;--hx-border-width:1px;--hx-focus-width:2px;--hx-space-unit:4px;--hx-page-gutter-desktop:24px;--hx-page-gutter-mobile:18px;--hx-space-1:4px;--hx-space-2:8px;--hx-space-3:12px;--hx-space-4:16px;--hx-space-5:20px;--hx-space-6:24px;--hx-space-8:32px;
+  --hx-motion-instant:0ms;--hx-motion-micro:120ms;--hx-motion-press:150ms;--hx-motion-control:180ms;--hx-motion-menu:180ms;--hx-motion-screen:220ms;--hx-motion-icon:260ms;--hx-motion-panel:260ms;--hx-motion-dialog:280ms;--hx-motion-window:320ms;--hx-motion-startup:1800ms;
   --hx-ease:cubic-bezier(.2,.8,.2,1);--hx-ease-enter:cubic-bezier(.16,1,.3,1);--hx-ease-exit:cubic-bezier(.4,0,1,1);
   --hx-font:Inter,"Segoe UI",sans-serif;--hx-black:#000000;--hx-red-deep:#9D404A;--hx-red-deep-hover:#AC4953;--hx-on-bright:#111111;
   --bg:var(--hx-bg);--surface:var(--hx-surface);--surface-raised:var(--hx-raised);--panel:var(--hx-surface);--header:var(--hx-header);--line:var(--hx-border);--line-strong:var(--hx-border);
@@ -25,4 +25,4 @@
   --text:var(--hx-text);--ink:var(--hx-text);--subtle:var(--hx-muted);--muted:var(--hx-muted);--dim:var(--hx-disabled);--red:var(--hx-red);--red-hover:var(--hx-red-hover);--green:var(--hx-success);
   --accent:var(--hx-red);--primary:var(--hx-primary);--primary-hover:var(--hx-primary-hover);--on-primary:var(--hx-on-primary);--raised:var(--hx-raised);--hover:var(--hx-hover);--selected:var(--hx-selected);--quick:var(--hx-raised);--info:var(--hx-info);--accent-wash:var(--hx-accent-wash);
 }
-@media(prefers-reduced-motion:reduce){:root{--hx-motion-micro:0ms;--hx-motion-press:0ms;--hx-motion-control:0ms;--hx-motion-screen:0ms;--hx-motion-icon:0ms;--hx-motion-panel:0ms;--hx-motion-dialog:0ms;--hx-motion-window:0ms}}
+@media(prefers-reduced-motion:reduce){:root{--hx-motion-micro:0ms;--hx-motion-press:0ms;--hx-motion-control:0ms;--hx-motion-screen:0ms;--hx-motion-icon:0ms;--hx-motion-panel:0ms;--hx-motion-dialog:0ms;--hx-motion-window:0ms;--hx-motion-startup:0ms;--hx-motion-menu:0ms}}
