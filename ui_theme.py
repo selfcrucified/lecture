@@ -31,7 +31,7 @@ def animate_window(window, opening=True, duration=280):
             alpha = eased if opening else 1-eased
             window.attributes("-alpha", max(0.0, min(1.0, alpha)))
             if i < steps: window.after(16, lambda: tick(i+1))
-            elif not opening: window.destroy()
+            elif not opening: tk.Toplevel.destroy(window)
         except (tk.TclError, RuntimeError): pass
     try: window.after_idle(lambda: tick(0))
     except tk.TclError: pass
@@ -47,7 +47,22 @@ class AnimatedToplevel(tk.Toplevel):
     def destroy(self):
         if self._hx_destroying: return
         self._hx_destroying = True
-        animate_window(self, False, 160)
+        try:
+            if not self.winfo_exists(): return
+            steps = 10
+            def fade(i=0):
+                try:
+                    if not self.winfo_exists(): return
+                    self.attributes("-alpha", max(0.0, 1.0-i/steps))
+                    if i < steps: self.after(16, lambda: fade(i+1))
+                    else: tk.Toplevel.destroy(self)
+                except (tk.TclError, RuntimeError):
+                    try: tk.Toplevel.destroy(self)
+                    except tk.TclError: pass
+            fade()
+        except (tk.TclError, RuntimeError):
+            try: tk.Toplevel.destroy(self)
+            except tk.TclError: pass
 
 class ThemeManager:
     def __init__(self, root):

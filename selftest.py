@@ -9,8 +9,15 @@ import glossary
 import batch
 import ai_export
 import zipfile
+from ui_theme import PALETTES
 
 class Tests(unittest.TestCase):
+    def test_hx_noire_theme_contract(self):
+        self.assertEqual(PALETTES['dark']['BG'],'#050505')
+        self.assertEqual(PALETTES['dark']['ACCENT'],'#DC646E')
+        self.assertEqual(PALETTES['light']['BG'],'#F2F2F2')
+        self.assertEqual(PALETTES['light']['PRIMARY'],'#9D404A')
+        self.assertEqual(set(PALETTES),{'dark','light'})
     @classmethod
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory(prefix='lecture-tests-');cls.base=Path(cls.tmp.name)
