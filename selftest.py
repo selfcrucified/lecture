@@ -13,6 +13,17 @@ from ui_theme import PALETTES
 from pathlib import Path
 
 class Tests(unittest.TestCase):
+
+    def test_lecture_logo_geometry_contract(self):
+        root=Path(__file__).resolve().parent
+        svg=(root/'lecture-icon.svg').read_text(encoding='utf-8')
+        self.assertIn('viewBox="0 0 1024 1024"',svg)
+        self.assertIn('fill="#050505"',svg)
+        self.assertIn('fill="#F5F5F5"',svg)
+        self.assertIn('<circle cx="756.120805" cy="740" r="82" fill="#DC646E"/>',svg)
+        self.assertAlmostEqual(756.120805-82-626.120805,48)
+        self.assertAlmostEqual(185.879195+756.120805+82,1024)
+
     def test_hx_noire_theme_contract(self):
         self.assertEqual(PALETTES['dark']['BG'],'#050505')
         self.assertEqual(PALETTES['dark']['ACCENT'],'#DC646E')
