@@ -90,7 +90,7 @@ class App:
                 self.fileinfo.set('Перетащи сюда видео или выбери файл')
             except tk.TclError:pass
         if self.video.get():self.set_video(self.video.get())
-        root.protocol('WM_DELETE_WINDOW',self.close);root.after(100,self.poll);self.theme_manager.apply();root.after_idle(lambda:animate_window(root,True,320))
+        root.protocol('WM_DELETE_WINDOW',self.close);root.after(100,self.poll);self.theme_manager.apply();root.after_idle(lambda:animate_window(root,True,MOTION['window']))
         def detect_ocr():
             try:
                 exe,langs=ocr_engine(threading.Event())

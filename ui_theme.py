@@ -24,6 +24,15 @@ def _load_palettes():
 
 PALETTES = _load_palettes()
 
+def _load_motion():
+    try:
+        spec=json.loads((Path(__file__).resolve().parent/"design-system"/"tokens.json").read_text(encoding="utf-8"))
+        return spec["motion"]["durations_ms"]
+    except (OSError,ValueError,KeyError,TypeError):
+        return {"instant":0,"micro":120,"press":150,"control":180,"menu":180,"screen":220,"icon":260,"panel":260,"dialog":280,"window":320,"startup":1800}
+
+MOTION = _load_motion()
+
 def _settings_path() -> Path:
     base = Path(os.environ.get("APPDATA") or (Path.home()/".config"))
     return base / "HX Bureau" / "LECTURE" / "settings.json"
@@ -35,7 +44,8 @@ def motion_enabled():
         return bool(ctypes.windll.user32.SystemParametersInfoW(0x1042,0,ctypes.byref(value),0) and value.value)
     except (AttributeError,OSError): return True
 
-def animate_window(window, opening=True, duration=280):
+def animate_window(window, opening=True, duration=None):
+    if duration is None: duration=MOTION['window']
     """Fade app-owned windows with a tiny vertical movement where supported."""
     if not motion_enabled():
         if not opening:
@@ -69,7 +79,7 @@ class AnimatedToplevel(tk.Toplevel):
         if manager:
             manager.apply_to(self)
             self.after_idle(lambda: manager.apply_to(self))
-        animate_window(self, True, 280)
+        animate_window(self, True, MOTION['dialog'])
     def destroy(self):
         if self._hx_destroying: return
         self._hx_destroying = True
@@ -81,7 +91,7 @@ class AnimatedToplevel(tk.Toplevel):
             return
         try:
             if not self.winfo_exists(): return
-            steps = 10
+            steps = max(1,round(MOTION['control']/16))
             def fade(i=0):
                 try:
                     if not self.winfo_exists(): return
@@ -188,13 +198,13 @@ class ThemeManager:
         widget._hx_motion_colors=(base,hover,pressed)
         if not motion_enabled() or getattr(widget,"_hx_motion_bound",False): return
         widget._hx_motion_bound=True
-        def animate(target):
+        def animate(target,duration):
             if not widget.winfo_exists() or str(widget.instate(["disabled"]))=="True": return
             try:
                 if getattr(widget,"_hx_after",None): widget.after_cancel(widget._hx_after)
             except tk.TclError: pass
             current=self.style.lookup(name,"background") or base
-            steps=7
+            steps=max(1,round(duration/16))
             def tick(i=1):
                 if not widget.winfo_exists(): return
                 color=self._blend(current,target,min(1,i/steps))
@@ -203,10 +213,10 @@ class ThemeManager:
                     try: widget._hx_after=widget.after(16,lambda:tick(i+1))
                     except tk.TclError: pass
             tick()
-        widget.bind("<Enter>",lambda e:animate(widget._hx_motion_colors[1]),add="+")
-        widget.bind("<Leave>",lambda e:animate(widget._hx_motion_colors[0]),add="+")
-        widget.bind("<ButtonPress-1>",lambda e:animate(widget._hx_motion_colors[2]),add="+")
-        widget.bind("<ButtonRelease-1>",lambda e:animate(widget._hx_motion_colors[1]),add="+")
+        widget.bind("<Enter>",lambda e:animate(widget._hx_motion_colors[1],MOTION["micro"]),add="+")
+        widget.bind("<Leave>",lambda e:animate(widget._hx_motion_colors[0],MOTION["micro"]),add="+")
+        widget.bind("<ButtonPress-1>",lambda e:animate(widget._hx_motion_colors[2],MOTION["press"]),add="+")
+        widget.bind("<ButtonRelease-1>",lambda e:animate(widget._hx_motion_colors[1],MOTION["press"]),add="+")
 
     def apply_to(self, widget):
         p = self.palette
