@@ -14,7 +14,14 @@ This document is the authoritative visual contract for CONTROL (DESK, FLOW, SYST
 - No third-party font/network dependency at runtime. Fonts and icons are packaged locally.
 - One canonical token set; platform adapters translate tokens to CSS, Tkinter, WinForms and native/PWA controls.
 
-## 2. Color tokens
+## 2. Logo and icon geometry
+- Canonical logo geometry is stored in `logo-geometry.json` and uses Inter Variable 4.1 at `wght=900`, `opsz=32`.
+- Square icon canvas: 1024×1024 logical units; background `#050505`; glyph `#F5F5F5`; signature dot `#DC646E`.
+- Glyph cap height: 620; signature dot diameter: 164; glyph-to-dot gap: 48; dot aligned to glyph bottom; combined glyph-plus-dot bounds optically centered.
+- Product marks use their approved initials and the same optical construction. Do not redraw them with arbitrary text rendering or independently scale the dot.
+- Raster exports must be generated from the approved vector source at exact target dimensions. Keep transparent/black background behavior consistent with the approved asset.
+
+## 3. Color tokens
 
 ### Signature (theme-independent)
 | Token | Value |
@@ -71,7 +78,7 @@ This document is the authoritative visual contract for CONTROL (DESK, FLOW, SYST
 
 Semantic status colors must remain legible on both themes. Do not replace signature red with arbitrary blue/green accents for selected controls. Category-specific data visualization may use the semantic palette.
 
-## 3. Typography
+## 4. Typography
 - Typeface: **Inter Variable 4.1**, local asset, version metadata `4.001;git-9221beed3`.
 - Canonical variable axes for display/logo source: `wght=900`, `opsz=32`. UI uses the variable font with explicit weight; do not silently substitute Segoe UI or system fonts except as an emergency fallback.
 - UI weights: 400 regular, 500 medium, 600 semibold, 700 bold. 800/900 reserved for wordmarks or rare display use.
@@ -80,7 +87,7 @@ Semantic status colors must remain legible on both themes. Do not replace signat
 - Line heights: 1.35 compact labels, 1.45 standard, 1.6 long-form/editor content.
 - Avoid ultra-thin 100-weight body text. Ensure Russian/Cyrillic glyph coverage in packaged assets.
 
-## 4. Geometry and layout
+## 5. Geometry and layout
 - Base spacing unit: 4 px. Use multiples of 4 wherever practical.
 - Common spacing: 4, 8, 12, 16, 20, 24, 32.
 - Control height: 38 px desktop baseline; 40–44 px touch target on mobile. Never shrink touch targets below 36 px.
@@ -91,7 +98,7 @@ Semantic status colors must remain legible on both themes. Do not replace signat
 - Desktop windows use DPI-aware logical units and scale exactly once. Mobile layouts respect safe areas, dynamic viewport and keyboard geometry.
 - Layout density can vary by product; token geometry cannot drift without updating this contract.
 
-## 5. Motion system
+## 6. Motion system
 Motion communicates hierarchy and state. It must feel deliberate, quick and restrained. All durations are milliseconds.
 
 | Motion token | Duration | Use |
@@ -133,14 +140,14 @@ Canonical easing:
 - Animate compositor-friendly opacity/transform on web. No layout-thrashing animation loops.
 - Do not animate native OS dialogs or controls that cannot be safely themed.
 
-## 6. Components and states
+## 7. Components and states
 Every platform adapter must define equivalent states for buttons, text fields, selects, checkboxes, tabs, navigation, cards, menus, tooltips, dialogs, progress, tables and empty/error states:
 - default, hover, pressed, focused, selected, disabled, loading, success, warning, danger.
 - Keyboard focus must be visible. Never remove outlines without a replacement.
 - Primary actions use deep red fill and white text. Destructive actions use semantic danger but must remain visually distinct from ordinary primary actions.
 - Use icons from a consistent line-icon family, 1.6–1.8 px visual stroke, optical alignment, and shared 20/24 px base sizes.
 
-## 7. Themes and persistence
+## 8. Themes and persistence
 - Theme IDs: `dark`, `light`; labels: `HX Noire Dark`, `HX Noire Light`.
 - Default for fresh installs: `dark`.
 - User choice persists across restarts in each product. Web products use product-local storage; Windows products use their existing user settings/config mechanism.
@@ -148,19 +155,19 @@ Every platform adapter must define equivalent states for buttons, text fields, s
 - Respect OS theme only when user selects **System** in a product that explicitly supports a third option; do not silently override an explicit saved choice. The required baseline remains Dark + Light.
 - Legacy custom themes may remain only as hidden/experimental options if they do not contaminate the two official themes or default experience. Do not silently delete user preferences.
 
-## 8. Platform adapters
+## 9. Platform adapters
 - Web/PWA: CSS custom properties generated from canonical tokens; theme via `data-theme=dark|light`; local Inter; safe-area and keyboard-aware layouts; reduced-motion support.
 - Windows/Tkinter: token module maps exact colors; use local Inter static instances derived from Inter 4.1 where variable-font selection is unsupported; ttk styles and custom-painted controls must share geometry and state colors.
 - Windows/WinForms: ThemeControls consumes the same tokens; DPI scaling once; app-owned forms animate only where lifecycle and accessibility permit.
 - Native system surfaces (file pickers, OS menus, title bars where unavailable) may retain OS styling. All app-owned surfaces must comply.
 
-## 9. Product-specific preservation
+## 10. Product-specific preservation
 - CONTROL: preserve permissions, remote-control safety, agent protocol and module boundaries.
 - NOTES: preserve local-first storage, backups, editor, calendar, trips/maps, chat bridge, and Shunt behavior.
 - LECTURE: preserve local processing, queue, OCR, Whisper, glossary, cancellation, recovery and exports.
 - UI changes require regression tests for existing workflows. No redesign commit may silently change data formats or processing semantics.
 
-## 10. Governance and release gate
+## 11. Governance and release gate
 - This document and `tokens.json` are canonical. Platform token files are generated or mechanically checked against them.
 - Every visual change updates this contract first or in the same commit.
 - CI must check token parity, theme completeness, reduced-motion rules, theme persistence and core UI smoke tests.

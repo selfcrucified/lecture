@@ -1,0 +1,41 @@
+{
+  "font": "Inter Variable",
+  "font_release": "v4.1",
+  "font_version_metadata": "Version 4.001;git-9221beed3",
+  "axes": {
+    "wght": 900,
+    "opsz": 32
+  },
+  "canvas_px": 1024,
+  "colors": {
+    "background": "#050505",
+    "letter": "#F5F5F5",
+    "dot": "#DC646E"
+  },
+  "icon": {
+    "project": "CONTROL",
+    "letter": "C",
+    "cap_height_px": 620,
+    "glyph_width_px": 589.2080536912752,
+    "glyph_height_px": 639.9731543624162,
+    "dot_diameter_px": 164,
+    "gap_px": 48,
+    "group_left_px": 111.39597315436242,
+    "group_right_px": 912.6040268456376,
+    "group_top_px": 192.01342281879192,
+    "group_bottom_px": 831.9865771812081,
+    "center_x": 512,
+    "center_y": 512,
+    "dot_cx": 830.6040268456376,
+    "dot_cy": 749.9865771812081,
+    "note": "C has optical overshoot: same scale as N/L/F/H, actual combined bounds centered, dot aligned to glyph bottom."
+  },
+  "reference_widths": {
+    "N": 562.5771812080537,
+    "L": 440.241610738255,
+    "F": 465.6241610738255,
+    "H": 552.5906040268457
+  },
+  "font_source": "https://github.com/rsms/inter/blob/v4.1/docs/font-files/InterVariable.woff2",
+  "font_blob_sha": "5a8d3e72ad7ffb62af3b146e1b1f54ab5813a212"
+}
